@@ -1,3 +1,4 @@
+import { useTheme } from '@/lib/use-theme';
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +33,7 @@ const HASH_TO_SECTION: Record<string, SettingsSection> = {
 };
 
 const Options: React.FC = () => {
+  useTheme();
   const { t } = useTranslation();
   const [activeSection, setActiveSection] = useState<SettingsSection>(() => HASH_TO_SECTION[window.location.hash] || 'general');
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -318,9 +320,6 @@ const Options: React.FC = () => {
               onChange={async (e) => {
                 const theme = e.target.value as Settings['theme'];
                 setSettings({ ...settings, theme });
-                const isDark = theme === 'dark' ||
-                  (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-                document.documentElement.classList.toggle('dark', isDark);
                 await updateSettings({ theme });
               }}
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md bg-white dark:bg-gray-800"

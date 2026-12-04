@@ -1,6 +1,6 @@
 import type { Feed, RSSFeed, RSSItem, Article } from '@/types';
 import { rssParser } from '../parser/rss-parser';
-import { db, addArticles, updateFeed, getEnabledFiltersByFeedId } from '../storage/db';
+import { db, addArticles, addFeed, updateFeed, getEnabledFiltersByFeedId } from '../storage/db';
 import { applyFilters } from '../filter/engine';
 
 export interface FetchResult {
@@ -49,6 +49,17 @@ export function rssItemToArticle(
   };
 }
 
+function collectNewArticles(items: RSSItem[], feedId: string, seen = new Set<string>()) {
+  const articles = [];
+  for (const item of items) {
+    const guid = getArticleGuidFromItem(item);
+    if (seen.has(guid)) continue;
+    seen.add(guid);
+    articles.push(rssItemToArticle(item, feedId, guid));
+  }
+  return articles;
+}
+
 export class FeedFetcher {
   async fetchFeed(feedUrl: string): Promise<RSSFeed> {
     try {
@@ -85,77 +96,66 @@ export class FeedFetcher {
     }
   }
 
+  async subscribe(url: string, folderId?: string, fallback?: { title: string; htmlUrl?: string }) {
+    const rss = await this.fetchFeed(url);
+    const favicon = await this.getFeedFavicon(url);
+    return db.transaction('rw', db.feeds, db.articles, async () => {
+      const feedId = await addFeed({
+        url, folderId, favicon, title: rss.title || fallback?.title || url,
+        description: rss.description, link: rss.link || fallback?.htmlUrl,
+        updateInterval: 30, lastFetchTime: Date.now(), lastFetchStatus: 'success', unreadCount: 0,
+      });
+      const articles = collectNewArticles(rss.items, feedId);
+      if (articles.length) {
+        await addArticles(articles);
+        await updateFeed(feedId, { unreadCount: articles.length });
+      }
+      return feedId;
+    });
+  }
+
   async updateFeedArticles(feed: Feed): Promise<FetchResult> {
     try {
       const rssFeed = await this.fetchFeed(feed.url);
-
-      // Get existing article GUIDs for this feed
-      const existingArticles = await db.articles
-        .where('feedId')
-        .equals(feed.id)
-        .toArray();
-
-      const existingGuids = new Set<string>();
-      for (const article of existingArticles) {
-        let guid = article.guid?.trim() || article.link?.trim();
-        if (!guid) {
-          guid = crypto.randomUUID();
-          await db.articles.update(article.id, { guid });
+      const newArticlesCount = await db.transaction('rw', db.feeds, db.articles, db.filters, async () => {
+        const current = await db.feeds.get(feed.id);
+        if (!current || current.url !== feed.url) return 0;
+        const existing = await db.articles.where('feedId').equals(feed.id).toArray();
+        const seen = new Set<string>();
+        let unreadCount = 0;
+        for (const article of existing) {
+          let guid = article.guid?.trim() || article.link?.trim();
+          if (!guid) {
+            guid = crypto.randomUUID();
+            await db.articles.update(article.id, { guid });
+          }
+          seen.add(guid);
+          if (!article.isRead) unreadCount++;
         }
-        existingGuids.add(guid);
-      }
-
-      const normalizedItems = rssFeed.items.map(item => ({
-        item,
-        guid: getArticleGuidFromItem(item),
-      }));
-
-      // Filter out articles we already have
-      const newItems = normalizedItems.filter(({ guid }) => !existingGuids.has(guid));
-
-      if (newItems.length > 0) {
-        // Convert RSS items to Article objects
-        const newArticles = newItems.map(({ item, guid }) =>
-          rssItemToArticle(item, feed.id, guid)
-        );
-
-        // Apply filter rules
-        const filters = await getEnabledFiltersByFeedId(feed.id);
-        const filteredArticles = applyFilters(newArticles, filters);
-
-        await addArticles(filteredArticles);
-
-        // Update feed metadata
+        const fresh = collectNewArticles(rssFeed.items, feed.id, seen);
+        const stored = fresh.length ? applyFilters(fresh, await getEnabledFiltersByFeedId(feed.id)) : [];
+        if (stored.length) await addArticles(stored);
         await updateFeed(feed.id, {
-          title: rssFeed.title || feed.title,
-          description: rssFeed.description || feed.description,
-          link: rssFeed.link || feed.link,
-          lastFetchTime: Date.now(),
-          lastFetchStatus: 'success',
-          lastFetchError: undefined,
-          unreadCount: feed.unreadCount + filteredArticles.length,
+          ...(fresh.length ? {
+            title: rssFeed.title || current.title,
+            description: rssFeed.description || current.description,
+            link: rssFeed.link || current.link,
+          } : {}),
+          unreadCount: unreadCount + stored.filter(article => !article.isRead).length,
+          lastFetchTime: Date.now(), lastFetchStatus: 'success', lastFetchError: undefined,
         });
-      } else {
-        // No new articles, just update fetch time
-        await updateFeed(feed.id, {
-          lastFetchTime: Date.now(),
-          lastFetchStatus: 'success',
-          lastFetchError: undefined,
-        });
-      }
-
-      return {
-        success: true,
-        feed: rssFeed,
-        newArticlesCount: newItems.length,
-      };
+        return stored.length;
+      });
+      return { success: true, feed: rssFeed, newArticlesCount };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
 
-      await updateFeed(feed.id, {
-        lastFetchTime: Date.now(),
-        lastFetchStatus: 'error',
-        lastFetchError: errorMessage,
+      await db.transaction('rw', db.feeds, async () => {
+        if ((await db.feeds.get(feed.id))?.url === feed.url) {
+          await updateFeed(feed.id, {
+            lastFetchTime: Date.now(), lastFetchStatus: 'error', lastFetchError: errorMessage,
+          });
+        }
       });
 
       return {

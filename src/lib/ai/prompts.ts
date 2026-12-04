@@ -128,8 +128,8 @@ export function buildAttentionAnalysisPrompt(
 
 export function parseJSONResponse<T>(raw: string): T {
   // Strip markdown code fences if present
-  const cleaned = raw
-    .replace(/^```[a-z]*\s*\n?/g, '')
+  const cleaned = raw.trim()
+    .replace(/^```[a-z]*\s*\n?/i, '')
     .replace(/\n?```\s*$/g, '')
     .trim();
 
@@ -142,38 +142,34 @@ export function parseJSONResponse<T>(raw: string): T {
 }
 
 function repairTruncatedJSON<T>(raw: string): T {
-  // Attempt to find the last complete object in a JSON array
-  const lastComplete = raw.lastIndexOf('},');
-  if (lastComplete !== -1) {
-    const repaired = raw.slice(0, lastComplete + 1) + '\n]';
-    try {
-      return JSON.parse(repaired);
-    } catch {
-      // fall through
+  const closers: string[] = [];
+  let inString = false;
+  let escaped = false;
+  let lastItemEnd = -1;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === '{') closers.push('}');
+    else if (ch === '[') closers.push(']');
+    else if (ch === '}' || ch === ']') {
+      if (closers.pop() !== ch) throw new SyntaxError('Mismatched JSON delimiters');
+    } else if (ch === ',' && closers.length === 1 && closers[0] === ']') {
+      lastItemEnd = i;
     }
   }
 
-  // Attempt to close a truncated JSON object
-  let obj = raw;
-  // Count unclosed braces
-  let braces = 0, brackets = 0, inStr = false, escaped = false;
-  for (const ch of obj) {
-    if (escaped) { escaped = false; continue; }
-    if (ch === '\\') { escaped = true; continue; }
-    if (ch === '"') { inStr = !inStr; continue; }
-    if (inStr) continue;
-    if (ch === '{') braces++;
-    if (ch === '}') braces--;
-    if (ch === '[') brackets++;
-    if (ch === ']') brackets--;
+  const suffix = closers.reverse().join('');
+  if (lastItemEnd >= 0) {
+    // Keep a complete last value if only the closing delimiters were lost.
+    if (!inString) {
+      try { return JSON.parse(raw + suffix); } catch { /* Incomplete token or field. */ }
+    }
+    return JSON.parse(raw.slice(0, lastItemEnd) + ']');
   }
-  // If inside a string, close it
-  if (inStr) obj += '"';
-  // Remove trailing incomplete value (e.g. `"key": "partial`)
-  obj = obj.replace(/,\s*"[^"]*"\s*:\s*"[^"]*$/, '');
-  // Close open structures
-  for (let i = 0; i < braces; i++) obj += '}';
-  for (let i = 0; i < brackets; i++) obj += ']';
-
-  return JSON.parse(obj);
+  const prefix = escaped ? raw.slice(0, -1) : raw;
+  return JSON.parse(prefix + (inString ? '"' : '') + suffix);
 }

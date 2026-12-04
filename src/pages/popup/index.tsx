@@ -1,14 +1,16 @@
+import { useTheme } from '@/lib/use-theme';
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { Rss, Settings, ExternalLink, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { db, getRecentUnreadArticles, recalcFeedUnreadCount, getSettings } from '@/lib/storage/db';
+import { db, getRecentUnreadArticles, markArticleAsRead } from '@/lib/storage/db';
 import type { Article } from '@/types';
 import { formatRelativeTime } from '@/lib/utils';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
 import '@/index.css';
 
 const Popup: React.FC = () => {
+  useTheme();
   const [unreadCount, setUnreadCount] = useState(0);
   const [recentUnread, setRecentUnread] = useState<Article[]>([]);
   const [feedTitles, setFeedTitles] = useState<Record<string, string>>({});
@@ -50,12 +52,6 @@ const Popup: React.FC = () => {
 
   useEffect(() => {
     loadData(true).catch(error => console.error('Failed to load popup data:', error));
-    // Apply theme
-    getSettings().then(s => {
-      const isDark = s.theme === 'dark' ||
-        (s.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      document.documentElement.classList.toggle('dark', isDark);
-    });
   }, []);
 
   const handleOpenMain = () => {
@@ -85,16 +81,7 @@ const Popup: React.FC = () => {
       handleOpenMain();
     }
 
-    const timestamp = Date.now();
-    await db.articles.update(article.id, {
-      isRead: true,
-      readAt: timestamp,
-    });
-
-    await recalcFeedUnreadCount(article.feedId);
-
-    setRecentUnread(prev => prev.filter(item => item.id !== article.id));
-    setUnreadCount(prev => Math.max(0, prev - 1));
+    await markArticleAsRead(article.id);
     await updateUnreadBadge();
     await loadData();
   };

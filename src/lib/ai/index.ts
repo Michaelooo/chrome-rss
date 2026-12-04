@@ -4,15 +4,11 @@ import type {
   AttentionAnalysisData,
   BodyTranslationData,
   Digest,
-  TitleTranslationData,
 } from '@/types';
 import type {
-  AttentionAnalysisResponse,
   BodyTranslationResponse,
-  TitleTranslationResponse,
 } from '@/types/messages';
 
-import { db } from '@/lib/storage/db';
 
 export async function summarizeArticle(payload: { articleId: string }): Promise<{
   summary: ArticleSummary;
@@ -44,19 +40,6 @@ async function sendAIMessage<T extends { success: boolean; error?: string }>(mes
   return response;
 }
 
-export async function translateArticleTitleWithAI(payload: {
-  articleId: string;
-  title: string;
-  targetLanguage: string;
-}): Promise<ArticleArtifact & { data?: TitleTranslationData }> {
-  const response = await sendAIMessage<TitleTranslationResponse>({
-    type: 'TRANSLATE_TITLES_AI',
-    payload: { articles: [{ articleId: payload.articleId, title: payload.title }], targetLanguage: payload.targetLanguage },
-  });
-  if (!response.artifact) throw new Error('标题翻译结果为空');
-  return response.artifact;
-}
-
 export async function translateArticleBodyWithAI(payload: {
   articleId: string;
   targetLanguage: string;
@@ -67,17 +50,6 @@ export async function translateArticleBodyWithAI(payload: {
     payload,
   });
   if (!response.artifact) throw new Error('正文翻译结果为空');
-  return response.artifact;
-}
-
-export async function analyzeArticleAttention(payload: {
-  articleId: string;
-}): Promise<ArticleArtifact & { data?: AttentionAnalysisData }> {
-  const response = await sendAIMessage<AttentionAnalysisResponse>({
-    type: 'ANALYZE_ATTENTION',
-    payload,
-  });
-  if (!response.artifact) throw new Error('阅读分析结果为空');
   return response.artifact;
 }
 
@@ -92,14 +64,4 @@ export async function generateDigest(): Promise<Digest> {
     throw new Error(response?.error || '生成简报失败');
   }
   return response.digest as Digest;
-}
-
-// Direct DB access for non-extension contexts (e.g., background worker)
-export async function getDigestFromDB(date: string): Promise<Digest | undefined> {
-  const results = await db.digests
-    .where('date')
-    .equals(date)
-    .reverse()
-    .sortBy('generatedAt');
-  return results[0];
 }

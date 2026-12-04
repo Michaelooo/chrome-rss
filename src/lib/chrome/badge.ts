@@ -21,11 +21,3 @@ export async function updateUnreadBadge(): Promise<void> {
   await chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
   await chrome.action.setBadgeText({ text: formatBadgeText(totalUnread) });
 }
-
-export async function clearUnreadBadge(): Promise<void> {
-  if (!chrome?.action?.setBadgeText) {
-    return;
-  }
-
-  await chrome.action.setBadgeText({ text: '' });
-}

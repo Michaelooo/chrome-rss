@@ -34,18 +34,6 @@ const getAttribute = (element: Element, names: string[]): string | undefined => 
   return undefined;
 };
 
-/** Parses OPML and returns flat feed list (legacy). */
-export function parseOpml(opmlString: string): OpmlFeedEntry[] {
-  const result = parseOpmlWithStructure(opmlString);
-  const feeds: OpmlFeedEntry[] = [...result.rootFeeds];
-  for (const folder of result.folders) {
-    for (const feed of folder.feeds) {
-      feeds.push({ ...feed, category: folder.name });
-    }
-  }
-  return feeds;
-}
-
 /** Parses OPML preserving folder hierarchy (two levels: folder -> feeds). */
 export function parseOpmlWithStructure(opmlString: string): OpmlParseResult {
   if (typeof DOMParser === 'undefined') {

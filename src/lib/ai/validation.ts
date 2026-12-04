@@ -1,5 +1,4 @@
 import type {
-  ArticleArtifact,
   AttentionAnalysisData,
   BodyTranslationData,
 } from '@/types';
@@ -124,11 +123,4 @@ export function validateAttentionAnalysis(
       skippableBlockIds: filterIds(readingGuide.skippableBlockIds),
     },
   };
-}
-
-export function isArtifactData<T>(
-  artifact: ArticleArtifact | undefined,
-  kind: ArticleArtifact['kind']
-): artifact is ArticleArtifact & { data: T } {
-  return artifact?.kind === kind && artifact.status === 'completed' && artifact.data !== undefined;
 }

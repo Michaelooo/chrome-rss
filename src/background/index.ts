@@ -5,6 +5,7 @@ import { updateUnreadBadge } from '../lib/chrome/badge';
 import { getAIConfig, chatCompletion, createAICompletionSession, getConfiguredAIProviders, isArtifactFromConfiguredProvider } from '../lib/ai/client';
 import { buildSummarizePrompt, buildDigestPrompt, buildTitleTranslationPrompt, buildBodyTranslationPrompt, buildAttentionAnalysisPrompt, parseJSONResponse } from '../lib/ai/prompts';
 import type {
+  Feed,
   ArticleArtifact,
   ArticleProcessingJob,
   ArticleSummary,
@@ -17,36 +18,13 @@ import { validateAttentionAnalysis, validateBodyTranslation, validateTitleTransl
 import { buildBenchmarkMessages, evaluateBenchmarkContent, getBenchmarkSample } from '@/lib/ai/benchmark';
 import type { ImageRefererRuleRequest } from '@/lib/chrome/image-referer';
 
-// Listen for extension installation
-chrome.runtime.onInstalled.addListener(async (details) => {
-  console.log('Extension installed:', details.reason);
+chrome.runtime.onInstalled.addListener(setupUpdateAlarm);
+chrome.runtime.onStartup.addListener(setupUpdateAlarm);
 
-  // Always (re)create alarms so periodic updates survive extension reloads/updates
-  await setupUpdateAlarm();
-});
-
-// Alarms can be cleared when the extension is reloaded; recreate on browser startup
-chrome.runtime.onStartup.addListener(async () => {
-  await setupUpdateAlarm();
-});
-
-// Set up periodic alarm for feed updates
 async function setupUpdateAlarm() {
-  // Clear existing alarm
-  await chrome.alarms.clear('feedUpdate');
-
-  // Create new alarm - check every 15 minutes
-  await chrome.alarms.create('feedUpdate', {
-    periodInMinutes: 15,
-  });
-
-  // Set up daily digest alarm (every 24 hours)
-  await chrome.alarms.clear('dailyDigest');
-  await chrome.alarms.create('dailyDigest', {
-    periodInMinutes: 1440,
-  });
-
-  console.log('Feed update alarm created');
+  // Creating a named Chrome alarm replaces the previous one.
+  await chrome.alarms.create('feedUpdate', { periodInMinutes: 15 });
+  await chrome.alarms.create('dailyDigest', { periodInMinutes: 1440 });
 }
 
 // Handle alarms
@@ -62,8 +40,19 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
-// Update all feeds
-async function updateAllFeeds(force = false) {
+let activeRefresh: { force: boolean; done: Promise<void> } | undefined;
+
+function updateAllFeeds(force = false): Promise<void> {
+  if (activeRefresh) {
+    if (force && !activeRefresh.force) return activeRefresh.done.then(() => updateAllFeeds(true));
+    return activeRefresh.done;
+  }
+  const done = refreshFeeds(force).finally(() => { activeRefresh = undefined; });
+  activeRefresh = { force, done };
+  return done;
+}
+
+async function refreshFeeds(force: boolean) {
   console.log('Starting feed update...', force ? '(forced)' : '');
 
   try {
@@ -71,42 +60,34 @@ async function updateAllFeeds(force = false) {
     let updatedCount = 0;
     let newArticlesCount = 0;
 
+    const byOrigin = new Map<string, Feed[]>();
     for (const feed of feeds) {
-      // Check if feed needs update based on its update interval
-      // force=true 时跳过时间间隔检查
-      if (!force) {
-        const timeSinceLastFetch = Date.now() - feed.lastFetchTime;
-        const updateIntervalMs = feed.updateInterval * 60 * 1000;
+      if (!force && Date.now() - feed.lastFetchTime < feed.updateInterval * 60_000) continue;
+      let origin = feed.url;
+      try { origin = new URL(feed.url).origin; } catch { /* Let the fetcher record invalid URLs. */ }
+      const group = byOrigin.get(origin);
+      if (group) group.push(feed);
+      else byOrigin.set(origin, [feed]);
+    }
 
-        if (timeSinceLastFetch < updateIntervalMs) {
-          console.log(`Skipping feed (too recent): ${feed.title}`);
-          continue;
+    const groups = byOrigin.values();
+    async function updateOrigins() {
+      for (const group of groups) {
+        for (const [index, feed] of group.entries()) {
+          if (index > 0) await new Promise(resolve => setTimeout(resolve, 1000));
+          const result = await feedFetcher.updateFeedArticles(feed);
+          if (result.success) {
+            updatedCount++;
+            newArticlesCount += result.newArticlesCount || 0;
+          }
         }
       }
-
-      console.log(`Updating feed: ${feed.title}`);
-      const result = await feedFetcher.updateFeedArticles(feed);
-
-      if (result.success) {
-        updatedCount++;
-        newArticlesCount += result.newArticlesCount || 0;
-      }
-
-      // Add small delay between requests to avoid overwhelming servers
-      await new Promise(resolve => setTimeout(resolve, 1000));
     }
-
+    await Promise.all(Array.from({ length: Math.min(4, byOrigin.size) }, updateOrigins));
     console.log(`Feed update complete. Updated ${updatedCount} feeds, ${newArticlesCount} new articles`);
-
     await updateUnreadBadge();
-
-    // Notify UI pages to reload feeds
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (tab.id) {
-        chrome.tabs.sendMessage(tab.id, { type: 'FEEDS_UPDATED' }).catch(() => {/* tab may not have listener */});
-      }
-    }
+    // The reader and popup are extension pages and may both be closed.
+    await chrome.runtime.sendMessage({ type: 'FEEDS_UPDATED' }).catch(() => {});
 
     // Auto-summarize new articles if AI is enabled
     await autoSummarizeNewArticles();

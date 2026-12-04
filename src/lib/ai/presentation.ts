@@ -1,5 +1,4 @@
 import type {
-  ArticleArtifact,
   AttentionAnalysisData,
   BodyTranslationData,
   TitleTranslationData,
@@ -39,12 +38,4 @@ export async function getArticlePresentations(
     result.set(artifact.articleId, current);
   }
   return result;
-}
-
-export function getArtifactData<T>(
-  artifact: ArticleArtifact | undefined,
-  kind: ArticleArtifact['kind']
-): T | undefined {
-  if (artifact?.kind !== kind || artifact.status !== 'completed') return undefined;
-  return artifact.data as T | undefined;
 }

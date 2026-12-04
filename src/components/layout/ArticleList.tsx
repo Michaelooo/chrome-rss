@@ -9,6 +9,7 @@ import {
   getArticlesByFeedIds,
   getFeedsByFolder,
   bulkUpdateArticlesReadStatus,
+  markArticleAsRead as persistReadStatus,
 } from '@/lib/storage/db';
 import type { Article } from '@/types';
 import type { ArticlePresentation } from '@/lib/ai/presentation';
@@ -62,6 +63,15 @@ export const ArticleList: React.FC = () => {
     [feeds]
   );
 
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  useEffect(() => {
+    const listener = (message: { type?: string }) => {
+      if (message?.type === 'FEEDS_UPDATED') setRefreshVersion(version => version + 1);
+    };
+    chrome.runtime?.onMessage?.addListener(listener);
+    return () => chrome.runtime?.onMessage?.removeListener(listener);
+  }, []);
+
   const articleMap = useMemo(() => new Map(articles.map(a => [a.id, a])), [articles]);
 
 
@@ -74,6 +84,7 @@ export const ArticleList: React.FC = () => {
     uiState.filterBy,
     uiState.searchQuery,
     feedIdentityKey,
+    refreshVersion,
   ]);
 
   useEffect(() => {
@@ -87,20 +98,6 @@ export const ArticleList: React.FC = () => {
       cancelled = true;
     };
   }, [articles]);
-
-  // Reload articles when the background service worker reports new data
-  useEffect(() => {
-    const listener = (message: { type?: string }) => {
-      if (message?.type === 'FEEDS_UPDATED') {
-        loadArticles();
-      }
-    };
-    chrome.runtime?.onMessage?.addListener(listener);
-    return () => {
-      chrome.runtime?.onMessage?.removeListener(listener);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     if (!settings?.aiAutoTranslateTitles || !settings.enableAI || articles.length === 0) return;
@@ -203,51 +200,24 @@ export const ArticleList: React.FC = () => {
         });
       };
 
+      let list: Article[];
       if (uiState.selectedFeedId) {
-        const feedArticles = await getArticlesByFeed(uiState.selectedFeedId, {
-          unreadOnly: uiState.filterBy === 'unread',
-        });
-        const filtered = applySearchFilter(feedArticles);
-        setArticles(filtered);
-        if (
-          uiState.selectedArticleId &&
-          !filtered.some(article => article.id === uiState.selectedArticleId)
-        ) {
-          setUIState({ selectedArticleId: undefined });
-        }
+        list = await getArticlesByFeed(uiState.selectedFeedId, { unreadOnly: uiState.filterBy === 'unread' });
       } else if (uiState.selectedFolderId) {
         const folderFeeds = await getFeedsByFolder(uiState.selectedFolderId);
-        const feedIds = folderFeeds.map(f => f.id);
-        const folderArticles = await getArticlesByFeedIds(feedIds, {
-          unreadOnly: uiState.filterBy === 'unread',
-          starredOnly: uiState.filterBy === 'starred',
+        list = await getArticlesByFeedIds(folderFeeds.map(feed => feed.id), {
+          unreadOnly: uiState.filterBy === 'unread', starredOnly: uiState.filterBy === 'starred',
         });
-        const filtered = applySearchFilter(folderArticles);
-        setArticles(filtered);
-        if (
-          uiState.selectedArticleId &&
-          !filtered.some(article => article.id === uiState.selectedArticleId)
-        ) {
-          setUIState({ selectedArticleId: undefined });
-        }
       } else {
-        let allArticles = await db.articles.toArray();
-
-        if (uiState.filterBy === 'unread') {
-          allArticles = allArticles.filter(a => !a.isRead);
-        } else if (uiState.filterBy === 'starred') {
-          allArticles = allArticles.filter(a => a.isStarred);
-        }
-
-        allArticles.sort((a, b) => b.pubDate - a.pubDate);
-        const filtered = applySearchFilter(allArticles);
-        setArticles(filtered);
-        if (
-          uiState.selectedArticleId &&
-          !filtered.some(article => article.id === uiState.selectedArticleId)
-        ) {
-          setUIState({ selectedArticleId: undefined });
-        }
+        list = await db.articles.toArray();
+        if (uiState.filterBy === 'unread') list = list.filter(article => !article.isRead);
+        if (uiState.filterBy === 'starred') list = list.filter(article => article.isStarred);
+        list.sort((a, b) => b.pubDate - a.pubDate);
+      }
+      const filtered = applySearchFilter(list);
+      setArticles(filtered);
+      if (uiState.selectedArticleId && !filtered.some(article => article.id === uiState.selectedArticleId)) {
+        setUIState({ selectedArticleId: undefined });
       }
     } catch (error) {
       console.error('Failed to load articles:', error);
@@ -256,50 +226,24 @@ export const ArticleList: React.FC = () => {
     }
   };
 
+  const markRead = async (article: Article, source: 'click' | 'scroll') => {
+    if (article.isRead) return;
+    const result = await persistReadStatus(article.id);
+    if (!result) return;
+    updateFeedLocal(result.feedId, { unreadCount: result.unreadCount });
+    emitArticleUpdated(article.id, { isRead: true, readAt: result.readAt }, { isRead: false }, source);
+    await updateUnreadBadge();
+  };
+
   const handleArticleClick = async (article: Article) => {
     setUIState({ selectedArticleId: article.id });
-
-    if (!article.isRead) {
-      const timestamp = Date.now();
-      await db.articles.update(article.id, { isRead: true, readAt: timestamp });
-
-      setArticles(prev =>
-        prev.map(a => (a.id === article.id ? { ...a, isRead: true, readAt: timestamp } : a))
-      );
-
-      const feed = feeds.find(f => f.id === article.feedId);
-      if (feed) {
-        const unreadCount = Math.max(0, feed.unreadCount - 1);
-        await db.feeds.update(feed.id, { unreadCount });
-        updateFeedLocal(feed.id, { unreadCount });
-      }
-
-      emitArticleUpdated(article.id, { isRead: true, readAt: timestamp }, { isRead: false });
-      await updateUnreadBadge();
-    }
+    await markRead(article, 'click');
   };
 
   const markArticleAsRead = async (article: Article) => {
-    if (!settings?.markAsReadOnScroll || article.isRead) return;
-
-    const timestamp = Date.now();
+    if (!settings?.markAsReadOnScroll) return;
     try {
-      await db.articles.update(article.id, { isRead: true, readAt: timestamp });
-
-      setArticles(prev =>
-        prev.map(a => (a.id === article.id ? { ...a, isRead: true, readAt: timestamp } : a))
-      );
-
-      const feed = feeds.find(f => f.id === article.feedId);
-      if (feed) {
-        const unreadCount = Math.max(0, feed.unreadCount - 1);
-        await db.feeds.update(feed.id, { unreadCount });
-        updateFeedLocal(feed.id, { unreadCount });
-      }
-
-
-      emitArticleUpdated(article.id, { isRead: true, readAt: timestamp }, { isRead: false }, 'scroll');
-      await updateUnreadBadge();
+      await markRead(article, 'scroll');
     } catch (error) {
       console.error('Failed to auto-mark read:', error);
     }
@@ -328,30 +272,11 @@ export const ArticleList: React.FC = () => {
   const handleBulkMark = async (isRead: boolean) => {
     if (bulkProcessing || articles.length === 0) return;
 
-    const targets = articles.filter(article => article.isRead !== isRead);
-    if (targets.length === 0) return;
-
     setBulkProcessing(true);
     try {
       const timestamp = isRead ? Date.now() : undefined;
-      const unreadMap = await bulkUpdateArticlesReadStatus(targets, isRead);
-
-      if (uiState.filterBy === 'unread' && isRead) {
-        await loadArticles();
-      } else {
-        const targetIds = new Set(targets.map(article => article.id));
-        setArticles(prev =>
-          prev.map(article =>
-            targetIds.has(article.id)
-              ? {
-                  ...article,
-                  isRead,
-                  readAt: timestamp,
-                }
-              : article
-          )
-        );
-      }
+      const unreadMap = await bulkUpdateArticlesReadStatus(articles, isRead);
+      await loadArticles();
 
       unreadMap.forEach((count, feedId) => {
         updateFeedLocal(feedId, { unreadCount: count });
@@ -360,7 +285,7 @@ export const ArticleList: React.FC = () => {
       await updateUnreadBadge();
 
       if (uiState.selectedArticleId) {
-        const selectedTarget = targets.find(
+        const selectedTarget = articles.find(
           article => article.id === uiState.selectedArticleId
         );
         if (selectedTarget && selectedTarget.isRead !== isRead) {
@@ -384,11 +309,11 @@ export const ArticleList: React.FC = () => {
 
   const handleToggleRead = async (article: Article) => {
     const newIsRead = !article.isRead;
-    const timestamp = newIsRead ? Date.now() : undefined;
-    const updates: Partial<Article> = { isRead: newIsRead, readAt: timestamp };
-
     try {
-      await db.articles.update(article.id, updates);
+      const result = await persistReadStatus(article.id, newIsRead);
+      if (!result) return;
+      const updates = { isRead: newIsRead, readAt: result.readAt };
+      updateFeedLocal(result.feedId, { unreadCount: result.unreadCount });
 
       setArticles(prev => {
         let next = prev.map(item =>
@@ -399,14 +324,6 @@ export const ArticleList: React.FC = () => {
         }
         return next;
       });
-
-      const feed = feeds.find(f => f.id === article.feedId);
-      if (feed) {
-        const delta = newIsRead ? -1 : 1;
-        const unreadCount = Math.max(0, feed.unreadCount + delta);
-        await db.feeds.update(feed.id, { unreadCount });
-        updateFeedLocal(feed.id, { unreadCount });
-      }
 
       if (newIsRead && uiState.filterBy === 'unread' && uiState.selectedArticleId === article.id) {
         setUIState({ selectedArticleId: undefined });
@@ -454,10 +371,6 @@ export const ArticleList: React.FC = () => {
     }
   };
 
-  const unreadCount = useMemo(() => articles.filter(a => !a.isRead).length, [articles]);
-  const hasUnread = unreadCount > 0;
-  const hasRead = articles.some(article => article.isRead);
-
   if (loading) {
     return (
       <div className="h-full flex items-center justify-center text-gray-500">
@@ -502,7 +415,7 @@ export const ArticleList: React.FC = () => {
               variant="ghost"
               size="sm"
               className="px-2 text-xs"
-              disabled={bulkProcessing || !hasUnread}
+              disabled={bulkProcessing || articles.length === 0}
               onClick={() => handleBulkMark(true)}
             >
               {t('articleList.markAllRead')}
@@ -511,7 +424,7 @@ export const ArticleList: React.FC = () => {
               variant="ghost"
               size="sm"
               className="px-2 text-xs"
-              disabled={bulkProcessing || !hasRead}
+              disabled={bulkProcessing || articles.length === 0}
               onClick={() => handleBulkMark(false)}
             >
               {t('articleList.markAllUnread')}

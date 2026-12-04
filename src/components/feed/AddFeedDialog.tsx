@@ -4,8 +4,7 @@ import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { addFeed, addArticles } from '@/lib/storage/db';
-import { feedFetcher, rssItemToArticle } from '@/lib/fetcher/feed-fetcher';
+import { feedFetcher } from '@/lib/fetcher/feed-fetcher';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
 import { useAppStore } from '@/store';
 import { cn } from '@/lib/utils';
@@ -34,29 +33,7 @@ export const AddFeedDialog: React.FC<AddFeedDialogProps> = ({
     setLoading(true);
 
     try {
-      // Fetch and validate the feed
-      const rssFeed = await feedFetcher.fetchFeed(url);
-      const favicon = await feedFetcher.getFeedFavicon(url);
-
-      // Add feed to database
-      const feedId = await addFeed({
-        url,
-        title: rssFeed.title,
-        description: rssFeed.description,
-        link: rssFeed.link,
-        favicon,
-        folderId: folderId || undefined,
-        updateInterval: 30,
-        lastFetchTime: Date.now(),
-        lastFetchStatus: 'success',
-        unreadCount: rssFeed.items.length,
-        sortOrder: Date.now(),
-      });
-
-      if (rssFeed.items.length > 0) {
-        const articles = rssFeed.items.map(item => rssItemToArticle(item, feedId));
-        await addArticles(articles);
-      }
+      await feedFetcher.subscribe(url, folderId || undefined);
 
       // Reset form
       setUrl('');
