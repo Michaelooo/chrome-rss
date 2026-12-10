@@ -1,0 +1,315 @@
+// @vitest-environment jsdom
+import 'fake-indexeddb/auto';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db, updateSettings } from '../src/lib/storage/db';
+import { useAppStore } from '../src/store';
+import { ArticleList } from '../src/components/layout/ArticleList';
+import { ArticleReader } from '../src/components/layout/ArticleReader';
+import { ContextMenu } from '../src/components/ui/ContextMenu';
+import { dispatchAppCommand, isEditableTarget } from '../src/lib/keyboard';
+import { useTheme } from '../src/lib/use-theme';
+
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: key => key }) }));
+vi.mock('react-virtuoso', () => ({
+  Virtuoso: React.forwardRef(({ data, itemContent }, _ref) =>
+    data.map((article, i) => <React.Fragment key={article.id}>{itemContent(i, article)}</React.Fragment>)
+  ),
+}));
+
+beforeEach(async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  vi.stubGlobal('chrome', {
+    runtime: {
+      sendMessage: vi.fn(),
+      getURL: path => `chrome-extension://test/${path}`,
+      onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+    },
+    action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn() },
+  });
+  await Promise.all([
+    db.feeds.clear(),
+    db.articles.clear(),
+    db.articleDocuments.clear(),
+    db.articleArtifacts.clear(),
+    db.settings.clear(),
+  ]);
+});
+
+afterAll(async () => {
+  await db.delete();
+  vi.unstubAllGlobals();
+});
+
+describe('UI overhaul regressions and interactive features', () => {
+  it('keeps the ArticleList filter bar visible when empty and lets user switch back to all', async () => {
+    const now = Date.now();
+    await db.articles.add({
+      id: 'read-only-1',
+      feedId: 'feed-1',
+      title: 'Archived Story',
+      link: 'https://example.test/1',
+      pubDate: now,
+      guid: 'g1',
+      isRead: true,
+      isStarred: false,
+      createdAt: now,
+    });
+
+    useAppStore.getState().setUIState({
+      filterBy: 'unread',
+      selectedFeedId: undefined,
+      selectedFolderId: undefined,
+      searchQuery: '',
+      viewMode: 'list',
+      sortBy: 'date-desc',
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<ArticleList />));
+      await vi.waitFor(() => expect(host.textContent).toContain('articleList.allCaughtUp'));
+      // Filter bar is still mounted even when list is empty!
+      const allButton = [...host.querySelectorAll('button')].find(
+        btn => btn.textContent === 'articleList.filterAll'
+      );
+      expect(allButton).toBeTruthy();
+
+      await act(async () => allButton.click());
+      await vi.waitFor(() => expect(host.textContent).toContain('Archived Story'));
+
+      // Keyboard j selects the first article
+      await act(async () => dispatchAppCommand('next-article'));
+      expect(useAppStore.getState().uiState.selectedArticleId).toBe('read-only-1');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('re-applies code copy and image lightbox enhancements after switching ArticleReader to translated mode', async () => {
+    const now = Date.now();
+    await db.articles.add({
+      id: 'art-trans',
+      feedId: 'feed-1',
+      title: 'English Title',
+      link: 'https://example.test/post',
+      content: '<p>Hello world</p><pre><code class="language-ts">const x = 1;</code></pre><img src="https://example.test/photo.jpg" alt="Hero">',
+      pubDate: now,
+      guid: 'art-trans',
+      isRead: false,
+      isStarred: false,
+      createdAt: now,
+    });
+
+    // Pre-build document & matching completed body translation artifact
+    const { getOrBuildArticleDocument, hashText } = await import('../src/lib/content/article-document');
+    const article = await db.articles.get('art-trans');
+    const doc = await getOrBuildArticleDocument(article);
+    const titleHash = await hashText(article.title.trim());
+
+    await updateSettings({
+      enableTranslation: true,
+      bodyTranslationProvider: 'google',
+      translationTargetLanguage: 'zh-CN',
+      defaultTranslationView: 'original',
+      autoFetchFullContent: false,
+    });
+    const loadedSettings = await import('../src/lib/storage/db').then(m => m.getSettings());
+    useAppStore.setState({ settings: loadedSettings });
+
+    await db.articleArtifacts.put({
+      id: 'art-trans|body-translation',
+      articleId: 'art-trans',
+      kind: 'body-translation',
+      contentHash: doc.contentHash,
+      titleHash,
+      targetLanguage: 'zh-CN',
+      provider: 'google',
+      model: 'google-translate',
+      promptVersion: 1,
+      status: 'completed',
+      data: {
+        originalTitle: 'English Title',
+        translatedTitle: '中文标题',
+        blocks: doc.blocks.map(b => ({ blockId: b.id, translatedText: `译:${b.text}` })),
+        completedBlockIds: doc.blocks.map(b => b.id),
+        totalBlocks: doc.blocks.length,
+      },
+      generatedAt: now,
+      updatedAt: now,
+    });
+
+    useAppStore.getState().setUIState({ selectedArticleId: 'art-trans' });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<ArticleReader />));
+      await vi.waitFor(() => expect(host.querySelector('.article-code-copy')).toBeTruthy());
+
+      // Switch to translated view ("译文")
+      const transBtn = [...host.querySelectorAll('button')].find(b => b.textContent === '译文');
+      expect(transBtn).toBeTruthy();
+      await act(async () => transBtn.click());
+
+      await vi.waitFor(() => expect(host.textContent).toContain('中文标题'));
+      // DOM enhancement MUST re-run on translated HTML so code copy & lightbox stay functional
+      expect(host.querySelector('.article-code-copy')).toBeTruthy();
+      const img = host.querySelector('article img');
+      expect(img).toBeTruthy();
+      await act(async () => img.click());
+      await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeTruthy());
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('applies sepia theme via data-theme="sepia" without .dark class and suppresses shortcuts in inputs', async () => {
+    const input = document.createElement('input');
+    const div = document.createElement('div');
+    expect(isEditableTarget(input)).toBe(true);
+    expect(isEditableTarget(div)).toBe(false);
+
+    await updateSettings({ theme: 'sepia' });
+    const ThemeProbe = () => {
+      useTheme();
+      return null;
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<ThemeProbe />));
+      await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe('sepia'));
+      expect(document.documentElement.classList.contains('dark')).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      document.documentElement.classList.remove('dark');
+      delete document.documentElement.dataset.theme;
+    }
+  });
+
+  it('cleans up capture scroll listeners when ContextMenu closes', async () => {
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <ContextMenu items={[{ label: 'Action', onClick: vi.fn() }]}>
+            <div data-testid="trigger">Right click me</div>
+          </ContextMenu>
+        )
+      );
+      const trigger = host.querySelector('[data-testid="trigger"]');
+      await act(async () => {
+        trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }));
+      });
+      expect(host.querySelector('[role="menu"]')).toBeTruthy();
+
+      const addedScrollCall = addSpy.mock.calls.find(call => call[0] === 'scroll');
+      expect(addedScrollCall).toBeTruthy();
+
+      // Dispatch scroll -> menu closes & exact same listener reference is removed
+      await act(async () => {
+        document.dispatchEvent(new Event('scroll'));
+      });
+      await vi.waitFor(() => expect(host.querySelector('[role="menu"]')).toBeNull());
+      const removedScrollCall = removeSpy.mock.calls.find(
+        call => call[0] === 'scroll' && call[1] === addedScrollCall[1] && call[2] === true
+      );
+      expect(removedScrollCall).toBeTruthy();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it('prevents stale slow article loads from overwriting a newly selected article', async () => {
+    const now = Date.now();
+    await db.articles.bulkAdd([
+      {
+        id: 'slow-1',
+        feedId: 'feed-1',
+        title: 'Slow Article One',
+        link: 'https://example.test/1',
+        content: '<p>Old body</p>',
+        pubDate: now - 1000,
+        guid: 'slow-1',
+        isRead: true,
+        isStarred: false,
+        createdAt: now,
+      },
+      {
+        id: 'fast-2',
+        feedId: 'feed-1',
+        title: 'Fast Article Two',
+        link: 'https://example.test/2',
+        content: '<p>Fresh body</p>',
+        pubDate: now,
+        guid: 'fast-2',
+        isRead: true,
+        isStarred: false,
+        createdAt: now,
+      },
+    ]);
+
+    await updateSettings({ autoFetchFullContent: false });
+    const loadedSettings = await import('../src/lib/storage/db').then(m => m.getSettings());
+    useAppStore.setState({ settings: loadedSettings });
+
+    const slowGate = Promise.withResolvers();
+    const realGet = db.articles.get.bind(db.articles);
+    const getSpy = vi.spyOn(db.articles, 'get').mockImplementation(async id => {
+      const row = await realGet(id);
+      if (id === 'slow-1') {
+        await slowGate.promise;
+      }
+      return row;
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      useAppStore.getState().setUIState({ selectedArticleId: 'slow-1' });
+      await act(async () => root.render(<ArticleReader />));
+
+      // Switch rapidly to fast-2 before slow-1 finishes loading
+      await act(async () => useAppStore.getState().setUIState({ selectedArticleId: 'fast-2' }));
+      await vi.waitFor(() => expect(host.textContent).toContain('Fast Article Two'));
+
+      // Now let slow-1 resolve late -> MUST be discarded!
+      await act(async () => {
+        slowGate.resolve();
+        await new Promise(r => setTimeout(r, 30));
+      });
+      expect(host.textContent).toContain('Fast Article Two');
+      expect(host.textContent).not.toContain('Slow Article One');
+    } finally {
+      getSpy.mockRestore();
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+});

@@ -12,19 +12,23 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(
-          'inline-flex items-center justify-center rounded-md font-medium transition-colors',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
-          'disabled:pointer-events-none disabled:opacity-50',
+          'inline-flex items-center justify-center rounded-lg font-medium transition-colors select-none',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-editorial-accent/60 focus-visible:ring-offset-1 focus-visible:ring-offset-surface-paper',
+          'disabled:pointer-events-none disabled:opacity-45',
           {
-            'bg-primary-600 text-white hover:bg-primary-700': variant === 'default',
-            'hover:bg-gray-100 dark:hover:bg-gray-800': variant === 'ghost',
-            'border border-gray-300 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800': variant === 'outline',
-            'bg-red-600 text-white hover:bg-red-700': variant === 'destructive',
+            'bg-editorial-accent text-editorial-accent-ink hover:bg-editorial-accent-hover shadow-xs':
+              variant === 'default',
+            'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary':
+              variant === 'ghost',
+            'border border-hairline-strong bg-surface-elevated text-ink-primary hover:bg-surface-hover':
+              variant === 'outline',
+            'bg-red-600 text-white hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-600':
+              variant === 'destructive',
           },
           {
-            'h-8 px-3 text-sm': size === 'sm',
-            'h-10 px-4': size === 'md',
-            'h-12 px-6 text-lg': size === 'lg',
+            'h-8 px-2.5 text-xs': size === 'sm',
+            'h-9 px-3.5 text-sm': size === 'md',
+            'h-11 px-5 text-base': size === 'lg',
           },
           className
         )}

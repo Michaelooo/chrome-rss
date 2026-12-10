@@ -11,19 +11,42 @@ export default {
     extend: {
       colors: {
         primary: {
-          50: '#eff6ff',
-          100: '#dbeafe',
-          200: '#bfdbfe',
-          300: '#93c5fd',
-          400: '#60a5fa',
-          500: '#3b82f6',
-          600: '#2563eb',
-          700: '#1d4ed8',
-          800: '#1e40af',
-          900: '#1e3a8a',
+          50: '#fdf6f2',
+          100: '#fae8de',
+          200: '#f4cebc',
+          300: '#ebab8f',
+          400: '#df815c',
+          500: '#cf6138',
+          600: '#b84a24',
+          700: '#993a1b',
+          800: '#7c3019',
+          900: '#652917',
+        },
+        surface: {
+          rail: 'var(--surface-rail)',
+          list: 'var(--surface-list)',
+          paper: 'var(--surface-paper)',
+          elevated: 'var(--surface-elevated)',
+          hover: 'var(--surface-hover)',
+          active: 'var(--accent-soft)',
+        },
+        ink: {
+          primary: 'var(--ink-primary)',
+          secondary: 'var(--ink-secondary)',
+          muted: 'var(--ink-muted)',
+        },
+        hairline: {
+          DEFAULT: 'var(--border-subtle)',
+          strong: 'var(--border-strong)',
+        },
+        editorial: {
+          accent: 'var(--accent)',
+          'accent-hover': 'var(--accent-hover)',
+          'accent-soft': 'var(--accent-soft)',
+          'accent-ink': 'var(--accent-ink)',
         },
       },
     },
   },
   plugins: [],
-}
+};
