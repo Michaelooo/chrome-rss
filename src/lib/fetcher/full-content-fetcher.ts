@@ -29,10 +29,25 @@ function detectEncoding(buffer: ArrayBuffer, contentType: string): string {
  * to extract only the main article body, stripping ads, navigation and boilerplate.
  * Returns cleaned inner HTML.
  */
+const FULL_CONTENT_TIMEOUT_MS = 20_000;
+
 export async function fetchFullContent(url: string): Promise<string> {
-  const response = await fetch(url, {
-    headers: { Accept: 'text/html,application/xhtml+xml' },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FULL_CONTENT_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('抓取全文超时，请稍后重试');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}: ${response.statusText}`);

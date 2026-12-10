@@ -15,6 +15,8 @@ export interface Feed {
   lastFetchError?: string;
   unreadCount: number;
   fullContentFetch?: boolean;
+  etag?: string;
+  lastModified?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -61,6 +63,8 @@ export interface ArticleDocument {
   contentHash: string;
   pipelineVersion: number;
   textLength: number;
+  rawLength?: number;
+  rawSignature?: string;
   completeness: ArticleCompleteness;
   createdAt: number;
   updatedAt: number;
@@ -178,6 +182,7 @@ export interface Article {
   starredAt?: number;
   translations?: Record<string, ArticleTranslation>;
   summary?: ArticleSummary;
+  tags?: string[];
   createdAt: number;
   fullContent?: string;
 }
@@ -256,7 +261,7 @@ export interface AIProviderSettings {
 
 export interface Settings {
   language: 'zh' | 'en';
-  theme: 'light' | 'dark' | 'auto';
+  theme: 'light' | 'dark' | 'auto' | 'sepia';
   defaultUpdateInterval: number;
   enableNotifications: boolean;
   maxArticlesPerFeed: number;
@@ -331,4 +336,6 @@ export interface UIState {
   sidebarWidth: number;
   articleListWidth: number;
   specialView?: 'digest';
+  zenMode?: boolean;
+  sidebarCollapsed?: boolean;
 }

@@ -4,6 +4,7 @@ import { Upload, Download, X, FileText, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { showToast } from '@/components/ui/Toast';
 import {
   addFolder,
   getAllFeeds,
@@ -11,8 +12,9 @@ import {
   getRootFolders,
 } from '@/lib/storage/db';
 import { feedFetcher } from '@/lib/fetcher/feed-fetcher';
-import { parseOpmlWithStructure, generateOpml } from '@/lib/opml';
+import { parseOpmlWithStructure, generateOpml, type OpmlFeedEntry } from '@/lib/opml';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
+import { getLocalDateString } from '@/lib/utils';
 
 interface ImportExportDialogProps {
   open: boolean;
@@ -26,6 +28,8 @@ interface ImportStats {
   failed: number;
 }
 
+const IMPORT_CONCURRENCY = 4;
+
 export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
   open,
   onOpenChange,
@@ -34,6 +38,7 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ completed: number; total: number } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [importStats, setImportStats] = useState<ImportStats | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -43,7 +48,7 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
     fileInputRef.current?.click();
   };
 
-  const runImport = async (text: string) => {
+  const runImport = async (text: string): Promise<ImportStats> => {
     const result = parseOpmlWithStructure(text);
     const totalFeeds =
       result.rootFeeds.length + result.folders.reduce((s, f) => s + f.feeds.length, 0);
@@ -51,51 +56,70 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
       throw new Error(t('importExport.noValidFeeds'));
     }
 
+    // Reuse existing folders with matching names instead of creating duplicates
+    const existingFolders = await getRootFolders();
+    const folderByName = new Map(
+      existingFolders.map(folder => [folder.name.trim().toLowerCase(), folder.id])
+    );
+    let nextOrder = existingFolders.length;
+
+    const tasks: Array<{ entry: OpmlFeedEntry; folderId?: string }> = [];
+    for (const folder of result.folders) {
+      const key = folder.name.trim().toLowerCase();
+      let folderId = folderByName.get(key);
+      if (!folderId) {
+        folderId = await addFolder({
+          name: folder.name.trim(),
+          order: nextOrder++,
+          isExpanded: true,
+        });
+        folderByName.set(key, folderId);
+      }
+      for (const entry of folder.feeds) {
+        tasks.push({ entry, folderId });
+      }
+    }
+    for (const entry of result.rootFeeds) {
+      tasks.push({ entry });
+    }
+
     let imported = 0;
     let skipped = 0;
     let failed = 0;
+    let completed = 0;
+    let cursor = 0;
 
-    const processEntry = async (
-      entry: { title: string; xmlUrl: string; htmlUrl?: string },
-      folderId?: string
-    ) => {
-      const url = entry.xmlUrl;
-      if (!url) {
-        failed++;
-        return;
-      }
-      try {
-        const existing = await getFeedByUrl(url);
-        if (existing) {
-          skipped++;
-          return;
+    setImportProgress({ completed: 0, total: tasks.length });
+
+    async function worker() {
+      while (cursor < tasks.length) {
+        const index = cursor++;
+        const { entry, folderId } = tasks[index];
+        const url = entry.xmlUrl?.trim();
+        if (!url) {
+          failed += 1;
+        } else {
+          try {
+            const existing = await getFeedByUrl(url);
+            if (existing) {
+              skipped += 1;
+            } else {
+              await feedFetcher.subscribe(url, folderId, entry);
+              imported += 1;
+            }
+          } catch (error) {
+            console.error('Failed to import feed from OPML entry:', error);
+            failed += 1;
+          }
         }
-
-        await feedFetcher.subscribe(url, folderId, entry);
-        imported++;
-      } catch (error) {
-        console.error('Failed to import feed from OPML entry:', error);
-        failed++;
-      }
-    };
-
-    const existingFolderCount = await getRootFolders().then(f => f.length);
-    let order = existingFolderCount;
-
-    for (const folder of result.folders) {
-      const folderId = await addFolder({
-        name: folder.name,
-        order: order++,
-        isExpanded: true,
-      });
-      for (const entry of folder.feeds) {
-        await processEntry(entry, folderId);
+        completed += 1;
+        setImportProgress({ completed, total: tasks.length });
       }
     }
 
-    for (const entry of result.rootFeeds) {
-      await processEntry(entry);
-    }
+    await Promise.all(
+      Array.from({ length: Math.min(IMPORT_CONCURRENCY, tasks.length) }, () => worker())
+    );
 
     return { imported, skipped, failed };
   };
@@ -114,11 +138,16 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
       setImportStats(stats);
       onCompleted?.();
       await updateUnreadBadge();
+      showToast({
+        title: t('importExport.importedCount', { count: stats.imported }),
+        variant: 'success',
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : t('importExport.importFailed');
       setImportError(message);
     } finally {
       setImporting(false);
+      setImportProgress(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -139,11 +168,16 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
       setImportStats(stats);
       onCompleted?.();
       await updateUnreadBadge();
+      showToast({
+        title: t('importExport.importedCount', { count: stats.imported }),
+        variant: 'success',
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : t('importExport.importFailed');
       setImportError(message);
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -163,7 +197,7 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
 
       const link = document.createElement('a');
       link.href = url;
-      link.download = `rss-reader-subscriptions-${new Date().toISOString().slice(0, 10)}.opml`;
+      link.download = `rss-reader-subscriptions-${getLocalDateString()}.opml`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -176,18 +210,27 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
     }
   };
 
+  const progressRatio =
+    importProgress && importProgress.total > 0
+      ? Math.round((importProgress.completed / importProgress.total) * 100)
+      : 0;
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl bg-white p-6 shadow-xl dark:bg-gray-900">
-          <div className="mb-6 flex items-center justify-between">
-            <Dialog.Title className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+        <Dialog.Overlay className="fixed inset-0 bg-black/45 backdrop-blur-[2px] z-50" />
+        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-hairline-strong bg-surface-elevated p-6 shadow-2xl focus:outline-none">
+          <div className="mb-5 flex items-center justify-between border-b border-hairline pb-4">
+            <Dialog.Title className="text-base font-semibold text-ink-primary">
               {t('importExport.title')}
             </Dialog.Title>
             <Dialog.Close asChild>
-              <button className="text-gray-400 transition hover:text-gray-600 dark:hover:text-gray-300">
-                <X className="h-5 w-5" />
+              <button
+                type="button"
+                aria-label={t('common.close')}
+                className="rounded-lg p-1 text-ink-muted transition hover:bg-surface-hover hover:text-ink-primary"
+              >
+                <X className="h-4 w-4" />
               </button>
             </Dialog.Close>
           </div>
@@ -196,20 +239,20 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
             {t('importExport.description')}
           </Dialog.Description>
 
-          <div className="space-y-6">
-            <section className="rounded-lg border border-dashed border-gray-200 p-4 dark:border-gray-700">
+          <div className="space-y-4">
+            <section className="rounded-xl border border-dashed border-hairline-strong bg-surface-rail/50 p-4">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary-50 text-primary-600 dark:bg-primary-900/40 dark:text-primary-200">
-                  <Upload className="h-5 w-5" />
+                <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-editorial-accent-soft text-editorial-accent">
+                  <Upload className="h-4 w-4" />
                 </div>
-                <div className="flex-1">
-                  <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-sm font-semibold text-ink-primary">
                     {t('importExport.importTitle')}
                   </h3>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  <p className="mt-1 text-xs text-ink-muted">
                     {t('importExport.importDesc')}
                   </p>
-                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <div className="mt-3.5 flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       size="sm"
@@ -225,7 +268,7 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
                       onClick={handleDefaultImport}
                       disabled={importing}
                     >
-                      <Sparkles className="mr-2 h-4 w-4" />
+                      <Sparkles className="mr-1.5 h-3.5 w-3.5" />
                       {t('importExport.defaultImport')}
                     </Button>
                     <Input
@@ -236,33 +279,54 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
                       onChange={handleFileChange}
                     />
                   </div>
+
+                  {importProgress && (
+                    <div className="mt-3 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs text-ink-secondary tabular-nums">
+                        <span>
+                          {t('importExport.importProgress', {
+                            completed: importProgress.completed,
+                            total: importProgress.total,
+                          })}
+                        </span>
+                        <span>{progressRatio}%</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-hover">
+                        <div
+                          className="h-full bg-editorial-accent transition-all duration-150"
+                          style={{ width: `${progressRatio}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   {importStats && (
-                    <div className="mt-3 rounded-lg bg-gray-100 px-3 py-2 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                    <div className="mt-3 rounded-lg border border-hairline bg-surface-elevated px-3 py-2 text-xs text-ink-secondary space-y-0.5 tabular-nums">
                       <p>{t('importExport.importedCount', { count: importStats.imported })}</p>
                       <p>{t('importExport.skippedCount', { count: importStats.skipped })}</p>
                       <p>{t('importExport.failedCount', { count: importStats.failed })}</p>
                     </div>
                   )}
                   {importError && (
-                    <p className="mt-3 text-xs text-red-500 dark:text-red-400">{importError}</p>
+                    <p className="mt-3 text-xs text-red-600 dark:text-red-400">{importError}</p>
                   )}
                 </div>
               </div>
             </section>
 
-            <section className="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+            <section className="rounded-xl border border-hairline bg-surface-rail/40 p-4">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary-50 text-primary-600 dark:bg-primary-900/40 dark:text-primary-200">
-                  <Download className="h-5 w-5" />
+                <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-editorial-accent-soft text-editorial-accent">
+                  <Download className="h-4 w-4" />
                 </div>
-                <div className="flex-1">
-                  <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-sm font-semibold text-ink-primary">
                     {t('importExport.exportTitle')}
                   </h3>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  <p className="mt-1 text-xs text-ink-muted">
                     {t('importExport.exportDesc')}
                   </p>
-                  <div className="mt-4 flex items-center gap-2">
+                  <div className="mt-3.5 flex items-center gap-2">
                     <Button
                       type="button"
                       size="sm"
@@ -270,12 +334,12 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
                       onClick={handleExport}
                       disabled={exporting}
                     >
-                      <FileText className="mr-2 h-4 w-4" />
+                      <FileText className="mr-1.5 h-3.5 w-3.5" />
                       {exporting ? t('importExport.exporting') : t('importExport.exportOpml')}
                     </Button>
                   </div>
                   {exportError && (
-                    <p className="mt-3 text-xs text-red-500 dark:text-red-400">{exportError}</p>
+                    <p className="mt-3 text-xs text-red-600 dark:text-red-400">{exportError}</p>
                   )}
                 </div>
               </div>

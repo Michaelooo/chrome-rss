@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { Feed, Article, Folder, Settings, UIState, FeedFilter } from '@/types';
+import type { Feed, Article, Folder, Settings, UIState, FeedFilter, ViewMode, SortBy } from '@/types';
+import type { RefreshProgressEvent } from '@/lib/events/broadcast';
 import {
   getAllFeeds,
   getRootFolders,
@@ -13,7 +14,6 @@ import {
   addFilter as addFilterDb,
   updateFilter as updateFilterDb,
   deleteFilter as deleteFilterDb,
-  db,
 } from '@/lib/storage/db';
 
 interface AppStore {
@@ -26,6 +26,7 @@ interface AppStore {
 
   // UI State
   uiState: UIState;
+  refreshProgress: RefreshProgressEvent | null;
 
   // Loading states
   isLoadingFeeds: boolean;
@@ -37,6 +38,7 @@ interface AppStore {
   loadSettings: () => Promise<void>;
   loadFilters: () => Promise<void>;
   setUIState: (updates: Partial<UIState>) => void;
+  setRefreshProgress: (progress: RefreshProgressEvent | null) => void;
   updateSettings: (updates: Partial<Settings>) => Promise<void>;
   updateFeedLocal: (feedId: string, updates: Partial<Feed>) => void;
   replaceFeeds: (feeds: Feed[]) => void;
@@ -51,15 +53,22 @@ interface AppStore {
 }
 
 const LAYOUT_STORAGE_KEY = 'rss-layout-widths';
+const PREFS_STORAGE_KEY = 'rss-ui-prefs';
 
 function loadLayoutWidths(): { sidebarWidth: number; articleListWidth: number } {
   try {
     const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        sidebarWidth: Number.isFinite(parsed.sidebarWidth) ? parsed.sidebarWidth : 260,
+        articleListWidth: Number.isFinite(parsed.articleListWidth) ? parsed.articleListWidth : 380,
+      };
+    }
   } catch {
     // ignore
   }
-  return { sidebarWidth: 280, articleListWidth: 400 };
+  return { sidebarWidth: 260, articleListWidth: 380 };
 }
 
 function saveLayoutWidths(sidebarWidth: number, articleListWidth: number) {
@@ -70,20 +79,39 @@ function saveLayoutWidths(sidebarWidth: number, articleListWidth: number) {
   }
 }
 
-async function getFeedsWithUnreadCounts(feeds: Feed[]): Promise<Feed[]> {
-  const allArticles = await db.articles.toArray();
-  const unreadMap = new Map<string, number>();
-
-  for (const article of allArticles) {
-    if (!article.isRead) {
-      unreadMap.set(article.feedId, (unreadMap.get(article.feedId) ?? 0) + 1);
+function loadUiPrefs(): { viewMode: ViewMode; sortBy: SortBy } {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const viewMode: ViewMode =
+        parsed.viewMode === 'compact' || parsed.viewMode === 'card' ? parsed.viewMode : 'list';
+      const sortBy: SortBy =
+        parsed.sortBy === 'date-asc' || parsed.sortBy === 'title' || parsed.sortBy === 'feed'
+          ? parsed.sortBy
+          : 'date-desc';
+      return { viewMode, sortBy };
     }
+  } catch {
+    // ignore
   }
+  return { viewMode: 'list', sortBy: 'date-desc' };
+}
 
-  return feeds.map(feed => ({
-    ...feed,
-    unreadCount: unreadMap.get(feed.id) ?? 0,
-  }));
+function saveUiPrefs(viewMode: ViewMode, sortBy: SortBy) {
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ viewMode, sortBy }));
+  } catch {
+    // ignore
+  }
+}
+
+function sortFeeds(feeds: Feed[]): Feed[] {
+  return [...feeds].sort((a, b) => {
+    const aOrder = a.sortOrder ?? a.createdAt;
+    const bOrder = b.sortOrder ?? b.createdAt;
+    return aOrder - bOrder;
+  });
 }
 
 export const useAppStore = create<AppStore>((set) => ({
@@ -98,29 +126,25 @@ export const useAppStore = create<AppStore>((set) => ({
     selectedFeedId: undefined,
     selectedFolderId: undefined,
     selectedArticleId: undefined,
-    viewMode: 'list',
-    sortBy: 'date-desc',
     filterBy: 'unread',
     searchQuery: '',
     specialView: undefined,
+    zenMode: false,
+    sidebarCollapsed: false,
+    ...loadUiPrefs(),
     ...loadLayoutWidths(),
   },
+  refreshProgress: null,
 
   isLoadingFeeds: false,
   isLoadingArticles: false,
 
-  // Actions
+  // Actions — zero db.articles.toArray() scans! Feeds carry transactionally maintained unreadCount.
   loadFeeds: async () => {
     set({ isLoadingFeeds: true });
     try {
       const feeds = await getAllFeeds();
-      const sorted = (await getFeedsWithUnreadCounts(feeds))
-        .sort((a, b) => {
-          const aOrder = a.sortOrder ?? a.createdAt;
-          const bOrder = b.sortOrder ?? b.createdAt;
-          return aOrder - bOrder;
-        });
-      set({ feeds: sorted });
+      set({ feeds: sortFeeds(feeds) });
     } catch (error) {
       console.error('Failed to load feeds:', error);
     } finally {
@@ -140,11 +164,19 @@ export const useAppStore = create<AppStore>((set) => ({
   loadSettings: async () => {
     try {
       const settings = await getSettings();
+      const hasStoredView = (() => {
+        try {
+          return !!localStorage.getItem(PREFS_STORAGE_KEY);
+        } catch {
+          return false;
+        }
+      })();
       set((state) => ({
         settings,
         uiState: {
           ...state.uiState,
           filterBy: settings.defaultArticleFilter ?? 'all',
+          viewMode: !hasStoredView && settings.compactView ? 'compact' : state.uiState.viewMode,
         },
       }));
     } catch (error) {
@@ -158,15 +190,33 @@ export const useAppStore = create<AppStore>((set) => ({
       if (updates.sidebarWidth !== undefined || updates.articleListWidth !== undefined) {
         saveLayoutWidths(next.sidebarWidth, next.articleListWidth);
       }
+      if (updates.viewMode !== undefined || updates.sortBy !== undefined) {
+        saveUiPrefs(next.viewMode, next.sortBy);
+      }
       return { uiState: next };
     });
   },
+
+  setRefreshProgress: (progress) => set({ refreshProgress: progress }),
 
   updateSettings: async (updates) => {
     try {
       await updateSettingsDb(updates);
       const settings = await getSettings();
-      set({ settings });
+      set((state) => ({
+        settings,
+        uiState:
+          updates.compactView !== undefined
+            ? {
+                ...state.uiState,
+                viewMode: updates.compactView
+                  ? 'compact'
+                  : state.uiState.viewMode === 'compact'
+                    ? 'list'
+                    : state.uiState.viewMode,
+              }
+            : state.uiState,
+      }));
     } catch (error) {
       console.error('Failed to update settings:', error);
     }
@@ -183,24 +233,7 @@ export const useAppStore = create<AppStore>((set) => ({
   },
 
   replaceFeeds: (feeds) => {
-    getFeedsWithUnreadCounts(feeds)
-      .then((hydratedFeeds) => {
-        const sorted = [...hydratedFeeds].sort((a, b) => {
-          const aOrder = a.sortOrder ?? a.createdAt;
-          const bOrder = b.sortOrder ?? b.createdAt;
-          return aOrder - bOrder;
-        });
-        set({ feeds: sorted });
-      })
-      .catch((error) => {
-        console.error('Failed to replace feeds:', error);
-        const sorted = [...feeds].sort((a, b) => {
-          const aOrder = a.sortOrder ?? a.createdAt;
-          const bOrder = b.sortOrder ?? b.createdAt;
-          return aOrder - bOrder;
-        });
-        set({ feeds: sorted });
-      });
+    set({ feeds: sortFeeds(feeds) });
   },
 
   replaceFolders: (folders) => {
@@ -229,12 +262,7 @@ export const useAppStore = create<AppStore>((set) => ({
   moveFeedToFolder: async (feedId, folderId) => {
     await moveFeedToFolderDb(feedId, folderId);
     const feeds = await getAllFeeds();
-    const sorted = (await getFeedsWithUnreadCounts(feeds)).sort((a, b) => {
-      const aOrder = a.sortOrder ?? a.createdAt;
-      const bOrder = b.sortOrder ?? b.createdAt;
-      return aOrder - bOrder;
-    });
-    set({ feeds: sorted });
+    set({ feeds: sortFeeds(feeds) });
   },
 
   loadFilters: async () => {

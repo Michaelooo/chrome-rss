@@ -10,7 +10,10 @@ import type {
   ArticleArtifact,
   ArticleProcessingJob,
   AIProviderSettings,
+  FilterBy,
+  SortBy,
 } from '@/types';
+import { extractExcerpt, getStartOfLocalDay } from '@/lib/utils';
 
 export class RSSDatabase extends Dexie {
   feeds!: Table<Feed, string>;
@@ -56,6 +59,20 @@ export class RSSDatabase extends Dexie {
       processingJobs: 'id, articleId, type, status, updatedAt, [status+updatedAt]',
     }).upgrade(upgradeSettings);
     this.version(9).stores({}).upgrade(upgradeSettings);
+    this.version(10).stores({
+      articles: 'id, feedId, pubDate, isRead, isStarred, starredAt, [feedId+isRead], [feedId+pubDate], [isStarred+starredAt], [feedId+guid]',
+    }).upgrade(async (transaction) => {
+      await upgradeSettings(transaction);
+      const articles = transaction.table('articles');
+      await articles.toCollection().modify((article: Article) => {
+        if (article.isStarred && article.starredAt == null) {
+          article.starredAt = article.pubDate || Date.now();
+        }
+        if (!article.guid) {
+          article.guid = article.link?.trim() || article.id;
+        }
+      });
+    });
   }
 }
 
@@ -72,7 +89,7 @@ const defaultSettings = {
   markAsReadOnScroll: true,
   removeScrollReadInUnreadMode: false,
   fontSize: 'medium' as const,
-  fontFamily: 'system-ui',
+  fontFamily: 'editorial-serif',
   contentWidth: 'standard' as const,
   compactView: false,
   showFeedIcons: true,
@@ -241,6 +258,7 @@ export async function addArticles(articles: Omit<Article, 'id' | 'createdAt'>[])
   await db.articles.bulkAdd(
     articles.map(article => ({
       ...article,
+      starredAt: article.isStarred ? (article.starredAt ?? now) : undefined,
       id: crypto.randomUUID(),
       createdAt: now,
     }))
@@ -361,13 +379,440 @@ export async function getRecentUnreadArticles(limit: number): Promise<Article[]>
     .filter(article => article.isRead === false).limit(limit).toArray();
 }
 
-export async function deleteOldArticles(retentionDays: number): Promise<number> {
+export interface ArticleQueryScope {
+  feedId?: string;
+  folderId?: string;
+  feedIds?: string[];
+  filterBy: FilterBy;
+  sortBy?: SortBy;
+  searchQuery?: string;
+  feedTitleMap?: Map<string, string>;
+}
+
+export interface ArticleQueryPagination {
+  offset?: number;
+  limit?: number;
+}
+
+export interface ArticleQueryResult {
+  items: Article[];
+  hasMore: boolean;
+}
+
+function matchesSearchQuery(
+  article: Article,
+  normalizedQuery: string,
+  feedTitleMap?: Map<string, string>
+): boolean {
+  if (!normalizedQuery) return true;
+  if (article.title?.toLowerCase().includes(normalizedQuery)) return true;
+  if (article.author?.toLowerCase().includes(normalizedQuery)) return true;
+  const feedTitle = feedTitleMap?.get(article.feedId);
+  if (feedTitle && feedTitle.toLowerCase().includes(normalizedQuery)) return true;
+  if (article.tags?.some(tag => tag.toLowerCase().includes(normalizedQuery))) return true;
+  if (article.summary?.text?.toLowerCase().includes(normalizedQuery)) return true;
+  if (article.summary?.tags?.some(tag => tag.toLowerCase().includes(normalizedQuery))) return true;
+  const snippet = extractExcerpt(article.description || article.content || '', 600);
+  return snippet.toLowerCase().includes(normalizedQuery);
+}
+
+function matchesFilter(article: Article, filterBy: FilterBy, todayStart: number): boolean {
+  switch (filterBy) {
+    case 'unread':
+      return article.isRead === false;
+    case 'starred':
+      return article.isStarred === true;
+    case 'today':
+      return article.pubDate >= todayStart;
+    case 'all':
+    default:
+      return true;
+  }
+}
+
+function sortArticleList(
+  list: Article[],
+  sortBy: SortBy,
+  filterBy: FilterBy,
+  feedTitleMap?: Map<string, string>
+): Article[] {
+  const copy = [...list];
+  switch (sortBy) {
+    case 'date-asc':
+      return copy.sort((a, b) => a.pubDate - b.pubDate);
+    case 'title':
+      return copy.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    case 'feed':
+      return copy.sort((a, b) => {
+        const fa = feedTitleMap?.get(a.feedId) || a.feedId;
+        const fb = feedTitleMap?.get(b.feedId) || b.feedId;
+        const cmp = fa.localeCompare(fb);
+        return cmp !== 0 ? cmp : b.pubDate - a.pubDate;
+      });
+    case 'date-desc':
+    default:
+      if (filterBy === 'starred') {
+        return copy.sort((a, b) => (b.starredAt ?? b.pubDate) - (a.starredAt ?? a.pubDate));
+      }
+      return copy.sort((a, b) => b.pubDate - a.pubDate);
+  }
+}
+
+async function resolveScopeFeedIds(scope: ArticleQueryScope): Promise<string[] | undefined> {
+  if (scope.feedId) return [scope.feedId];
+  if (scope.feedIds) return scope.feedIds;
+  if (scope.folderId) {
+    const feeds = await getFeedsByFolder(scope.folderId);
+    return feeds.map(feed => feed.id);
+  }
+  return undefined;
+}
+
+export async function queryArticles(
+  scope: ArticleQueryScope,
+  pagination: ArticleQueryPagination = {}
+): Promise<ArticleQueryResult> {
+  const offset = Math.max(0, pagination.offset ?? 0);
+  const limit = Math.max(1, pagination.limit ?? 120);
+  const sortBy: SortBy = scope.sortBy ?? 'date-desc';
+  const normalizedQuery = scope.searchQuery?.trim().toLowerCase() ?? '';
+  const todayStart = getStartOfLocalDay();
+
+  // Fast index-driven paths when sorting by date and no search query
+  const canUseDirectIndexOrder =
+    !normalizedQuery &&
+    (sortBy === 'date-desc' || sortBy === 'date-asc') &&
+    !scope.folderId &&
+    !scope.feedIds;
+
+  if (canUseDirectIndexOrder) {
+    const descending = sortBy === 'date-desc';
+    let collection;
+
+    if (scope.feedId) {
+      collection = db.articles
+        .where('[feedId+pubDate]')
+        .between([scope.feedId, Dexie.minKey], [scope.feedId, Dexie.maxKey]);
+      if (descending) collection = collection.reverse();
+      if (scope.filterBy !== 'all') {
+        collection = collection.filter(article => matchesFilter(article, scope.filterBy, todayStart));
+      }
+    } else if (scope.filterBy === 'starred') {
+      collection = db.articles.orderBy('starredAt');
+      if (descending) collection = collection.reverse();
+    } else if (scope.filterBy === 'today') {
+      collection = db.articles.where('pubDate').aboveOrEqual(todayStart);
+      if (descending) collection = collection.reverse();
+    } else {
+      collection = db.articles.orderBy('pubDate');
+      if (descending) collection = collection.reverse();
+      if (scope.filterBy === 'unread') {
+        collection = collection.filter(article => article.isRead === false);
+      }
+    }
+
+    const rows = await collection.offset(offset).limit(limit + 1).toArray();
+    return {
+      items: rows.slice(0, limit),
+      hasMore: rows.length > limit,
+    };
+  }
+
+  // Scoped path (folder, search, title/feed sort)
+  const scopedFeedIds = await resolveScopeFeedIds(scope);
+  if (scopedFeedIds && scopedFeedIds.length === 0) {
+    return { items: [], hasMore: false };
+  }
+
+  let baseCollection;
+  if (scopedFeedIds && scopedFeedIds.length === 1) {
+    baseCollection = db.articles
+      .where('[feedId+pubDate]')
+      .between([scopedFeedIds[0], Dexie.minKey], [scopedFeedIds[0], Dexie.maxKey])
+      .reverse();
+  } else if (scopedFeedIds) {
+    baseCollection = db.articles.where('feedId').anyOf(scopedFeedIds);
+  } else if (scope.filterBy === 'starred') {
+    baseCollection = db.articles.orderBy('starredAt').reverse();
+  } else if (scope.filterBy === 'today') {
+    baseCollection = db.articles.where('pubDate').aboveOrEqual(todayStart).reverse();
+  } else {
+    baseCollection = db.articles.orderBy('pubDate').reverse();
+  }
+
+  // Fast streaming exit when date-desc with search query and global/single-feed index order
+  if (
+    normalizedQuery &&
+    sortBy === 'date-desc' &&
+    (!scopedFeedIds || scopedFeedIds.length === 1)
+  ) {
+    const matched: Article[] = [];
+    const targetCount = offset + limit + 1;
+    await baseCollection
+      .filter(
+        article =>
+          matchesFilter(article, scope.filterBy, todayStart) &&
+          matchesSearchQuery(article, normalizedQuery, scope.feedTitleMap)
+      )
+      .limit(targetCount)
+      .each(article => {
+        matched.push(article);
+      });
+    return {
+      items: matched.slice(offset, offset + limit),
+      hasMore: matched.length > offset + limit,
+    };
+  }
+
+  const allMatched = await baseCollection
+    .filter(
+      article =>
+        matchesFilter(article, scope.filterBy, todayStart) &&
+        matchesSearchQuery(article, normalizedQuery, scope.feedTitleMap)
+    )
+    .toArray();
+
+  const sorted = sortArticleList(allMatched, sortBy, scope.filterBy, scope.feedTitleMap);
+  return {
+    items: sorted.slice(offset, offset + limit),
+    hasMore: sorted.length > offset + limit,
+  };
+}
+
+export async function getStarredCount(): Promise<number> {
+  return db.articles.orderBy('starredAt').count();
+}
+
+export async function getTodayCount(): Promise<number> {
+  return db.articles.where('pubDate').aboveOrEqual(getStartOfLocalDay()).count();
+}
+
+export interface StorageSummary {
+  totalArticles: number;
+  starredArticles: number;
+  estimatedBytes: number;
+  oldestPubDate?: number;
+  newestPubDate?: number;
+}
+
+export async function getStorageSummary(): Promise<StorageSummary> {
+  const [totalArticles, starredArticles, oldest, newest, estimate] = await Promise.all([
+    db.articles.count(),
+    db.articles.orderBy('starredAt').count(),
+    db.articles.orderBy('pubDate').first(),
+    db.articles.orderBy('pubDate').last(),
+    typeof navigator !== 'undefined' && navigator.storage?.estimate
+      ? navigator.storage.estimate().catch(() => undefined)
+      : Promise.resolve(undefined),
+  ]);
+
+  const estimatedBytes =
+    typeof estimate?.usage === 'number' && estimate.usage > 0
+      ? estimate.usage
+      : totalArticles * 2048;
+
+  return {
+    totalArticles,
+    starredArticles,
+    estimatedBytes,
+    oldestPubDate: oldest?.pubDate,
+    newestPubDate: newest?.pubDate,
+  };
+}
+
+export async function markScopeArticlesReadStatus(
+  scope: ArticleQueryScope,
+  isRead: boolean
+): Promise<{ changedIds: string[]; feedUnreadCounts: Map<string, number> }> {
+  const scopedFeedIds = await resolveScopeFeedIds(scope);
+  if (scopedFeedIds && scopedFeedIds.length === 0) {
+    return { changedIds: [], feedUnreadCounts: new Map() };
+  }
+  const normalizedQuery = scope.searchQuery?.trim().toLowerCase() ?? '';
+  const todayStart = getStartOfLocalDay();
+
+  return db.transaction('rw', db.articles, db.feeds, async () => {
+    let collection;
+    if (scopedFeedIds && scopedFeedIds.length === 1) {
+      collection = db.articles.where('feedId').equals(scopedFeedIds[0]);
+    } else if (scopedFeedIds) {
+      collection = db.articles.where('feedId').anyOf(scopedFeedIds);
+    } else if (scope.filterBy === 'starred') {
+      collection = db.articles.orderBy('starredAt');
+    } else if (scope.filterBy === 'today') {
+      collection = db.articles.where('pubDate').aboveOrEqual(todayStart);
+    } else {
+      collection = db.articles.toCollection();
+    }
+
+    const targets = await collection
+      .filter(
+        article =>
+          article.isRead !== isRead &&
+          matchesFilter(article, scope.filterBy, todayStart) &&
+          matchesSearchQuery(article, normalizedQuery, scope.feedTitleMap)
+      )
+      .toArray();
+
+    if (targets.length === 0) {
+      return { changedIds: [], feedUnreadCounts: new Map<string, number>() };
+    }
+
+    const readAt = isRead ? Date.now() : undefined;
+    const changedIds: string[] = [];
+    const affectedFeeds = new Set<string>();
+    const updates = targets.map(article => {
+      changedIds.push(article.id);
+      affectedFeeds.add(article.feedId);
+      return { key: article.id, changes: { isRead, readAt } };
+    });
+
+    await db.articles.bulkUpdate(updates);
+    const feedUnreadCounts = new Map<string, number>();
+    for (const feedId of affectedFeeds) {
+      feedUnreadCounts.set(feedId, await recalcFeedUnreadCount(feedId));
+    }
+    return { changedIds, feedUnreadCounts };
+  });
+}
+
+export async function restoreArticlesReadStatus(
+  articleIds: string[],
+  isRead: boolean
+): Promise<Map<string, number>> {
+  if (articleIds.length === 0) return new Map();
+  return db.transaction('rw', db.articles, db.feeds, async () => {
+    const uniqueIds = [...new Set(articleIds)];
+    const stored = await db.articles.bulkGet(uniqueIds);
+    const affectedFeeds = new Set<string>();
+    const readAt = isRead ? Date.now() : undefined;
+    const updates = stored.flatMap(article => {
+      if (!article) return [];
+      affectedFeeds.add(article.feedId);
+      return article.isRead === isRead ? [] : [{ key: article.id, changes: { isRead, readAt } }];
+    });
+    if (updates.length > 0) {
+      await db.articles.bulkUpdate(updates);
+    }
+    const feedUnreadCounts = new Map<string, number>();
+    for (const feedId of affectedFeeds) {
+      feedUnreadCounts.set(feedId, await recalcFeedUnreadCount(feedId));
+    }
+    return feedUnreadCounts;
+  });
+}
+
+async function deleteArticlesCascade(articleIds: string[]): Promise<number> {
+  const uniqueIds = [...new Set(articleIds)];
+  if (uniqueIds.length === 0) return 0;
+
+  return db.transaction(
+    'rw',
+    [db.articles, db.feeds, db.articleDocuments, db.articleArtifacts, db.processingJobs],
+    async () => {
+      const existing = await db.articles.bulkGet(uniqueIds);
+      const affectedFeeds = new Set<string>();
+      const idsToDelete: string[] = [];
+      for (const article of existing) {
+        if (!article) continue;
+        idsToDelete.push(article.id);
+        affectedFeeds.add(article.feedId);
+      }
+      if (idsToDelete.length === 0) return 0;
+
+      await db.articles.bulkDelete(idsToDelete);
+      await db.articleDocuments.where('articleId').anyOf(idsToDelete).delete();
+      await db.articleArtifacts.where('articleId').anyOf(idsToDelete).delete();
+      await db.processingJobs.where('articleId').anyOf(idsToDelete).delete();
+
+      for (const feedId of affectedFeeds) {
+        await recalcFeedUnreadCount(feedId);
+      }
+      return idsToDelete.length;
+    }
+  );
+}
+
+export async function deleteOldArticles(
+  retentionDays: number,
+  options?: { keepUnread?: boolean }
+): Promise<number> {
   const cutoffDate = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
-  return await db.articles
+  const keepUnread = options?.keepUnread === true;
+  const candidates = await db.articles
     .where('pubDate')
     .below(cutoffDate)
-    .and(article => !article.isStarred)
-    .delete();
+    .and(article => !article.isStarred && (!keepUnread || article.isRead === true))
+    .primaryKeys();
+
+  return deleteArticlesCascade(candidates);
+}
+
+/**
+ * Automatic background retention enforcement.
+ * Only prunes read & unstarred articles to preserve unread backlog and starred saves.
+ */
+export async function enforceRetentionPolicy(): Promise<number> {
+  const settings = await getSettings();
+  const idsToDelete = new Set<string>();
+
+  if (settings.articleRetentionDays > 0) {
+    const cutoffDate = Date.now() - settings.articleRetentionDays * 24 * 60 * 60 * 1000;
+    const expiredIds = await db.articles
+      .where('pubDate')
+      .below(cutoffDate)
+      .and(article => article.isRead === true && !article.isStarred)
+      .primaryKeys();
+    for (const id of expiredIds) idsToDelete.add(id);
+  }
+
+  if (settings.maxArticlesPerFeed > 0) {
+    const feeds = await db.feeds.toArray();
+    for (const feed of feeds) {
+      const count = await db.articles.where('feedId').equals(feed.id).count();
+      if (count <= settings.maxArticlesPerFeed) continue;
+      let keptCount = 0;
+      await db.articles
+        .where('[feedId+pubDate]')
+        .between([feed.id, Dexie.minKey], [feed.id, Dexie.maxKey])
+        .reverse()
+        .each(article => {
+          if (idsToDelete.has(article.id)) return;
+          if (keptCount < settings.maxArticlesPerFeed) {
+            keptCount += 1;
+            return;
+          }
+          if (article.isRead === true && !article.isStarred) {
+            idsToDelete.add(article.id);
+          }
+        });
+    }
+  }
+
+  return deleteArticlesCascade(Array.from(idsToDelete));
+}
+
+const UNREAD_RECONCILE_FLAG = 'chrome-rss-unread-reconciled-v10';
+
+export async function reconcileUnreadCountsOnce(): Promise<boolean> {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(UNREAD_RECONCILE_FLAG) === '1') {
+      return false;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  await recalcAllFeedUnreadCounts();
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(UNREAD_RECONCILE_FLAG, '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return true;
 }
 
 // Folder operations
@@ -463,6 +908,8 @@ export async function updateSettings(updates: Partial<Settings>): Promise<void> 
     const current = settings[0];
     const normalized = normalizeSettings({ ...current, ...updates });
     await db.settings.put({ ...normalized, id: (current as Settings & { id: number }).id } as Settings & { id: number });
+  } else {
+    await db.settings.add(normalizeSettings(updates));
   }
 }
 

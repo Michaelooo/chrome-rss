@@ -151,11 +151,12 @@ function schemaAt(version) {
     articleArtifacts: 'id, articleId, kind, status, updatedAt, [articleId+kind]',
     processingJobs: 'id, articleId, type, status, updatedAt, [status+updatedAt]',
   });
+  if (version >= 10) schema.articles += ', starredAt, [feedId+guid]';
   return schema;
 }
 
 describe('historical database upgrades', () => {
-  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9])('preserves user data and indexes starting at v%i', async version => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])('preserves user data and indexes starting at v%i', async version => {
     await db.delete();
     const legacy = new Dexie(db.name);
     legacy.version(version).stores(schemaAt(version));
@@ -172,7 +173,7 @@ describe('historical database upgrades', () => {
     expect(await db.settings.get(7)).toMatchObject(settings);
     expect(await db.feeds.get(feed.id)).toEqual(feed);
     expect(await db.articles.where('[feedId+pubDate]').equals([feed.id, 2]).first()).toEqual(article(2));
-    const expected = schemaAt(9);
+    const expected = schemaAt(10);
     expect(db.tables.map(table => table.name).sort()).toEqual(Object.keys(expected).sort());
     for (const table of db.tables) {
       const [key, ...indexes] = expected[table.name].split(', ');

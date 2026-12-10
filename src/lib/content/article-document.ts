@@ -5,6 +5,8 @@ import type {
   ArticleDocument,
   ArticleDocumentBlock,
 } from '@/types';
+import { db, saveArticleDocument } from '@/lib/storage/db';
+import { LruCache } from '@/lib/utils';
 import { recoverLazyMedia, resolveArticleUrls } from './media';
 import { sanitizeArticleHtml } from './sanitize';
 
@@ -12,6 +14,35 @@ export const ARTICLE_DOCUMENT_PIPELINE_VERSION = 1;
 
 const ENTITY_TAG_PATTERN = /&lt;\s*(\/?\s*(?:img|br|hr|source|video|audio|picture|figure|figcaption|p|div|span|a|table|tbody|thead|tfoot|tr|td|th|ul|ol|li|h[1-6]|blockquote|pre|code|em|strong|b|i|u|s|del|ins|mark|sub|sup|iframe)\b)([^]*?)&gt;/gi;
 const BLOCK_SELECTOR = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,figcaption,td,th';
+
+const documentCache = new LruCache<string, ArticleDocument>(24);
+
+export function computeRawSignature(source: ArticleContentSource, html: string): string {
+  const len = html.length;
+  const head = html.slice(0, 64);
+  const tail = len > 64 ? html.slice(-64) : '';
+  return `${source}:${len}:${head}:${tail}`;
+}
+
+export function invalidateArticleDocumentCache(articleId: string): void {
+  documentCache.delete(articleId);
+}
+
+export function getCachedArticleDocument(article: Article): ArticleDocument | null {
+  const selected = selectArticleContent(article);
+  if (!selected) return null;
+  const cached = documentCache.get(article.id);
+  if (!cached) return null;
+  const signature = computeRawSignature(selected.source, selected.html);
+  if (
+    cached.pipelineVersion === ARTICLE_DOCUMENT_PIPELINE_VERSION &&
+    cached.source === selected.source &&
+    cached.rawSignature === signature
+  ) {
+    return cached;
+  }
+  return null;
+}
 
 export function selectArticleContent(article: Article): {
   source: ArticleContentSource;
@@ -60,14 +91,24 @@ async function assignBlocks(container: HTMLElement): Promise<ArticleDocumentBloc
     );
   }
 
-  const occurrences = new Map<string, number>();
-  const blocks: ArticleDocumentBlock[] = [];
-
+  const entries: Array<{ element: HTMLElement; type: ArticleBlockType; text: string }> = [];
   for (const element of elements) {
     const text = normalizeText(element.textContent || '');
     if (!text) continue;
-    const type = blockTypeFor(element);
-    const textHash = (await hashText(`${type}\n${text}`)).slice(0, 12);
+    entries.push({ element, type: blockTypeFor(element), text });
+  }
+
+  // Parallel SHA-256 across all blocks instead of sequential awaits
+  const hashes = await Promise.all(
+    entries.map(entry => hashText(`${entry.type}\n${entry.text}`).then(h => h.slice(0, 12)))
+  );
+
+  const occurrences = new Map<string, number>();
+  const blocks: ArticleDocumentBlock[] = [];
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const { element, type, text } = entries[i];
+    const textHash = hashes[i];
     const occurrence = (occurrences.get(textHash) || 0) + 1;
     occurrences.set(textHash, occurrence);
     const id = `b-${textHash}-${occurrence}`;
@@ -161,6 +202,8 @@ export async function buildArticleDocument(article: Article): Promise<ArticleDoc
     contentHash,
     pipelineVersion: ARTICLE_DOCUMENT_PIPELINE_VERSION,
     textLength,
+    rawLength: selected.html.length,
+    rawSignature: computeRawSignature(selected.source, selected.html),
     completeness: calculateCompleteness(
       selected.source,
       textLength,
@@ -170,4 +213,58 @@ export async function buildArticleDocument(article: Article): Promise<ArticleDoc
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/**
+ * Returns a cached ArticleDocument (memory LRU -> IndexedDB -> fresh build).
+ * Avoids repeating DOMPurify and SHA-256 hashing when reopening articles.
+ */
+export async function getOrBuildArticleDocument(
+  article: Article,
+  forceRebuild = false
+): Promise<ArticleDocument | null> {
+  const selected = selectArticleContent(article);
+  if (!selected) return null;
+
+  const signature = computeRawSignature(selected.source, selected.html);
+  if (!forceRebuild) {
+    const memoryHit = documentCache.get(article.id);
+    if (
+      memoryHit &&
+      memoryHit.pipelineVersion === ARTICLE_DOCUMENT_PIPELINE_VERSION &&
+      memoryHit.source === selected.source &&
+      memoryHit.rawSignature === signature
+    ) {
+      return memoryHit;
+    }
+
+    const stored = await db.articleDocuments.get(article.id);
+    if (
+      stored &&
+      stored.pipelineVersion === ARTICLE_DOCUMENT_PIPELINE_VERSION &&
+      stored.source === selected.source &&
+      stored.rawSignature === signature
+    ) {
+      documentCache.set(article.id, stored);
+      return stored;
+    }
+  }
+
+  const built = await buildArticleDocument(article);
+  if (built) {
+    documentCache.set(article.id, built);
+    await saveArticleDocument(built);
+  }
+  return built;
+}
+
+export async function prefetchArticleDocument(articleId: string): Promise<void> {
+  if (documentCache.has(articleId)) return;
+  try {
+    const article = await db.articles.get(articleId);
+    if (!article) return;
+    await getOrBuildArticleDocument(article);
+  } catch {
+    // Prefetch is best-effort
+  }
 }

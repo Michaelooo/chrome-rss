@@ -5,6 +5,7 @@ type ArticleLike = Pick<Article, 'title' | 'link' | 'description' | 'content' | 
   isStarred?: boolean;
   readAt?: number;
   starredAt?: number;
+  tags?: string[];
 };
 
 function getArticleField(article: ArticleLike, field: FilterCondition['field']): string {
@@ -79,9 +80,17 @@ export function applyFilters<T extends ArticleLike>(
           case 'delete':
             shouldDelete = true;
             break;
-          case 'add-tag':
-            // Tags stored in summary.tags or a dedicated field in future
+          case 'add-tag': {
+            const tag = action.value?.trim();
+            if (tag) {
+              const existing = modified.tags ? [...modified.tags] : [];
+              if (!existing.includes(tag)) {
+                existing.push(tag);
+                modified.tags = existing;
+              }
+            }
             break;
+          }
         }
       }
     }

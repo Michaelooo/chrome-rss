@@ -1,4 +1,5 @@
 import type { RSSFeed, RSSItem } from '@/types';
+import { decodeHtmlEntities } from '@/lib/utils';
 
 interface XmlNode {
   name: string;
@@ -10,6 +11,10 @@ interface XmlNode {
 }
 
 const TOKEN_REGEX = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<[^>]+>|[^<]+/g;
+const CDATA_SPLIT_REGEX = /(<!\[CDATA\[[\s\S]*?\]\]>)/g;
+const VOID_HTML_TAGS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'meta', 'param', 'source', 'track', 'wbr',
+]);
 
 export class RSSParser {
   async parse(xmlString: string): Promise<RSSFeed> {
@@ -23,6 +28,11 @@ export class RSSParser {
     const atomNode = findChild(doc, 'feed');
     if (atomNode) {
       return this.parseAtom(atomNode);
+    }
+
+    const rdfNode = findChild(doc, 'rdf:rdf') || findChild(doc, 'rdf');
+    if (rdfNode) {
+      return this.parseRDF(rdfNode);
     }
 
     throw new Error('Unknown feed format');
@@ -48,22 +58,52 @@ export class RSSParser {
     };
   }
 
+  private parseRDF(rdfNode: XmlNode): RSSFeed {
+    const channel = findChild(rdfNode, 'channel');
+    const title = getTextContent(findChild(channel, 'title')) || '未命名订阅源';
+    const description = getInnerHTML(findChild(channel, 'description'));
+    const link = getTextContent(findChild(channel, 'link'));
+    const items = findChildren(rdfNode, 'item').map(item => this.parseRSSItem(item));
+
+    return {
+      title,
+      description: description || undefined,
+      link,
+      items,
+    };
+  }
+
   private parseRSSItem(item: XmlNode): RSSItem {
     const title = getTextContent(findChild(item, 'title')) || 'Untitled';
-    const link = getTextContent(findChild(item, 'link')) || '';
+    const link = getTextContent(findChild(item, 'link')) || item.attributes['rdf:about'] || '';
 
     const descriptionNode = findChild(item, 'description');
     const contentEncoded = getInnerHTML(findChild(item, 'content:encoded'));
     const contentNode = findChild(item, 'content');
 
-    const description = contentEncoded || getInnerHTML(descriptionNode);
-    const content = contentEncoded || getInnerHTML(contentNode);
+    const mediaImage = extractMediaImage(item);
+    let description = contentEncoded || getInnerHTML(descriptionNode);
+    let content = contentEncoded || getInnerHTML(contentNode);
+
+    if (mediaImage) {
+      const figure = `<figure><img src="${escapeAttr(mediaImage)}" alt="" /></figure>`;
+      if (content && !/<img\b/i.test(content)) {
+        content = `${figure}${content}`;
+      }
+      if (description && !/<img\b/i.test(description)) {
+        description = `${figure}${description}`;
+      } else if (!description) {
+        description = figure;
+      }
+    }
 
     const author =
       getTextContent(findChild(item, 'author')) ||
       getTextContent(findChild(item, 'dc:creator'));
 
-    const pubDate = getTextContent(findChild(item, 'pubDate'));
+    const pubDate =
+      getTextContent(findChild(item, 'pubDate')) ||
+      getTextContent(findChild(item, 'dc:date'));
     const guid = getTextContent(findChild(item, 'guid')) || link;
 
     return {
@@ -105,8 +145,21 @@ export class RSSParser {
     const link = linkNode?.attributes.href || '';
 
     const summary = getInnerHTML(findChild(entry, 'summary'));
-    const content = getInnerHTML(findChild(entry, 'content')) || summary;
-    const description = content || summary;
+    let content = getInnerHTML(findChild(entry, 'content')) || summary;
+    let description = content || summary;
+
+    const mediaImage = extractMediaImage(entry);
+    if (mediaImage) {
+      const figure = `<figure><img src="${escapeAttr(mediaImage)}" alt="" /></figure>`;
+      if (content && !/<img\b/i.test(content)) {
+        content = `${figure}${content}`;
+      }
+      if (description && !/<img\b/i.test(description)) {
+        description = `${figure}${description}`;
+      } else if (!description) {
+        description = figure;
+      }
+    }
 
     const authorNode = findChild(entry, 'author');
     const author =
@@ -132,6 +185,37 @@ export class RSSParser {
   }
 }
 
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+function extractMediaImage(item: XmlNode): string | undefined {
+  const mediaCandidates = [
+    ...findChildren(item, 'media:content'),
+    ...findChildren(item, 'media:thumbnail'),
+    ...findChildren(item, 'enclosure'),
+  ];
+  for (const node of mediaCandidates) {
+    const url = node.attributes.url?.trim();
+    if (!url || !/^https?:/i.test(url)) continue;
+    const type = (node.attributes.type || '').toLowerCase();
+    const medium = (node.attributes.medium || '').toLowerCase();
+    if (
+      node.name === 'media:thumbnail' ||
+      medium === 'image' ||
+      type.startsWith('image/') ||
+      /\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(url)
+    ) {
+      return url;
+    }
+  }
+  const mediaGroup = findChild(item, 'media:group');
+  if (mediaGroup) {
+    return extractMediaImage(mediaGroup);
+  }
+  return undefined;
+}
+
 function parseXmlDocument(xml: string): XmlNode {
   TOKEN_REGEX.lastIndex = 0;
   const root: XmlNode = {
@@ -153,11 +237,28 @@ function parseXmlDocument(xml: string): XmlNode {
     }
 
     if (token.startsWith('</')) {
-      const node = stack.pop();
-      if (!node || stack.length === 0) {
+      const closingName = token.slice(2, -1).trim().toLowerCase();
+      if (!closingName || stack.length <= 1) continue;
+
+      // Find the closest matching open tag on the stack so stray unclosed HTML tags
+      // like <br> or <img> never unwind enclosing <item> or <channel> nodes.
+      let matchIndex = -1;
+      for (let i = stack.length - 1; i >= 1; i -= 1) {
+        if (stack[i].name === closingName) {
+          matchIndex = i;
+          break;
+        }
+      }
+      if (matchIndex === -1) {
         continue;
       }
-      node.innerXML = xml.slice(node.startInner, match.index);
+
+      while (stack.length > matchIndex) {
+        const node = stack.pop();
+        if (node) {
+          node.innerXML = xml.slice(node.startInner, match.index);
+        }
+      }
       continue;
     }
 
@@ -188,7 +289,8 @@ function parseXmlDocument(xml: string): XmlNode {
 
     parent.children.push(node);
 
-    if (!selfClosing) {
+    // Do not push self-closing tags or void HTML tags embedded inside non-CDATA descriptions
+    if (!selfClosing && !VOID_HTML_TAGS.has(tagName)) {
       stack.push(node);
     }
   }
@@ -208,7 +310,7 @@ function parseAttributes(attrString: string): Record<string, string> {
   while ((match = attrRegex.exec(attrString))) {
     const name = match[1].toLowerCase();
     const value = match[3] ?? match[4] ?? match[5] ?? '';
-    attributes[name] = decodeEntities(value);
+    attributes[name] = decodeHtmlEntities(value);
   }
 
   return attributes;
@@ -225,8 +327,24 @@ function findChildren(node: XmlNode | undefined, name: string): XmlNode[] {
   return node.children.filter(child => child.name === target);
 }
 
-function normalizeCData(value: string): string {
-  return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, data) => data);
+/**
+ * Unwraps CDATA sections verbatim and decodes XML entities ONLY outside CDATA,
+ * preventing double-decoding of code snippets like `&lt;` inside `<![CDATA[...]]>`.
+ */
+function unwrapAndDecodeInnerXml(innerXml: string): string {
+  if (!innerXml.includes('<![CDATA[')) {
+    return decodeHtmlEntities(innerXml);
+  }
+  const parts = innerXml.split(CDATA_SPLIT_REGEX);
+  let output = '';
+  for (const part of parts) {
+    if (part.startsWith('<![CDATA[') && part.endsWith(']]>')) {
+      output += part.slice(9, -3);
+    } else if (part) {
+      output += decodeHtmlEntities(part);
+    }
+  }
+  return output;
 }
 
 function getInnerHTML(node: XmlNode | undefined): string | undefined {
@@ -234,44 +352,30 @@ function getInnerHTML(node: XmlNode | undefined): string | undefined {
     return undefined;
   }
 
-  const normalized = normalizeCData(node.innerXML);
-  const decoded = decodeEntities(normalized);
+  const decoded = unwrapAndDecodeInnerXml(node.innerXML);
   const trimmed = decoded.trim();
   return trimmed || undefined;
 }
 
 function getTextContent(node: XmlNode | undefined): string | undefined {
-  const html = getInnerHTML(node);
-  if (!html) {
+  if (!node || !node.innerXML) {
     return undefined;
   }
 
-  const withoutTags = html.replace(/<[^>]*>/g, ' ');
-  const text = withoutTags.replace(/\s+/g, ' ').trim();
-  return text || undefined;
-}
+  // Strip literal XML/HTML tags BEFORE decoding entities so escaped text like
+  // `&lt;script&gt;` in a title renders literally as `<script>` instead of vanishing.
+  const parts = node.innerXML.split(CDATA_SPLIT_REGEX);
+  let text = '';
+  for (const part of parts) {
+    if (part.startsWith('<![CDATA[') && part.endsWith(']]>')) {
+      text += decodeHtmlEntities(part.slice(9, -3).replace(/<[^>]*>/g, ' '));
+    } else if (part) {
+      text += decodeHtmlEntities(part.replace(/<[^>]*>/g, ' '));
+    }
+  }
 
-function decodeEntities(value: string): string {
-  return value
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
-      try {
-        return String.fromCodePoint(parseInt(hex, 16));
-      } catch {
-        return _;
-      }
-    })
-    .replace(/&#(\d+);/g, (_, num) => {
-      try {
-        return String.fromCodePoint(parseInt(num, 10));
-      } catch {
-        return _;
-      }
-    });
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  return normalized || undefined;
 }
 
 export const rssParser = new RSSParser();

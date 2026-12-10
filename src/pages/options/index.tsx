@@ -242,9 +242,9 @@ const Options: React.FC = () => {
   const currentSection = SETTINGS_SECTIONS.find(section => section.id === activeSection) || SETTINGS_SECTIONS[0];
 
   return (
-    <div className="min-h-screen bg-gray-50 px-4 py-6 dark:bg-gray-950 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-surface-rail px-4 py-6 text-ink-primary sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl">
-        <h1 className="mb-6 text-3xl font-bold text-gray-900 dark:text-gray-100">
+        <h1 className="mb-6 font-editorial-serif text-3xl font-bold text-ink-primary">
           {t('settings.title')}
         </h1>
 
@@ -256,7 +256,7 @@ const Options: React.FC = () => {
                 key={section.id}
                 type="button"
                 onClick={() => selectSection(section.id)}
-                className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${activeSection === section.id ? 'bg-primary-600 text-white' : 'bg-white text-gray-600 dark:bg-gray-900 dark:text-gray-300'}`}
+                className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${activeSection === section.id ? 'bg-editorial-accent text-editorial-accent-ink' : 'bg-surface-elevated text-ink-secondary'}`}
               >
                 <Icon className="h-4 w-4" />
                 {section.label}
@@ -266,7 +266,7 @@ const Options: React.FC = () => {
         </div>
 
         <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-          <nav className="hidden self-start rounded-xl border border-gray-200 bg-white p-2 shadow-sm dark:border-gray-800 dark:bg-gray-900 lg:sticky lg:top-6 lg:block">
+          <nav className="hidden self-start rounded-2xl border border-hairline bg-surface-elevated p-2 shadow-sm lg:sticky lg:top-6 lg:block">
             {SETTINGS_SECTIONS.map(section => {
               const Icon = section.icon;
               return (
@@ -274,12 +274,12 @@ const Options: React.FC = () => {
                   key={section.id}
                   type="button"
                   onClick={() => selectSection(section.id)}
-                  className={`mb-1 flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left ${activeSection === section.id ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300' : 'text-gray-600 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+                  className={`mb-1 flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left transition-colors ${activeSection === section.id ? 'bg-editorial-accent-soft text-editorial-accent' : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'}`}
                 >
                   <Icon className="mt-0.5 h-5 w-5 shrink-0" />
                   <span>
                     <span className="block text-sm font-medium">{section.label}</span>
-                    <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{section.description}</span>
+                    <span className="mt-0.5 block text-xs text-ink-muted">{section.description}</span>
                   </span>
                 </button>
               );
@@ -287,23 +287,23 @@ const Options: React.FC = () => {
           </nav>
 
           <div className="min-w-0">
-            <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:p-6">
-              <div className="mb-6 border-b border-gray-200 pb-4 dark:border-gray-800">
-                <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">{currentSection.label}</h2>
-                <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{currentSection.description}</p>
+            <div className="rounded-2xl border border-hairline bg-surface-elevated p-5 shadow-sm sm:p-6">
+              <div className="mb-6 border-b border-hairline pb-4">
+                <h2 className="font-editorial-serif text-xl font-semibold text-ink-primary">{currentSection.label}</h2>
+                <p className="mt-1 text-sm text-ink-muted">{currentSection.description}</p>
               </div>
               <div className="space-y-6">
           {activeSection === 'general' && (
             <>
           {/* Language */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-ink-secondary mb-2">
               {t('settings.language')}
             </label>
             <select
               value={settings.language ?? 'zh'}
               onChange={(e) => handleLanguageChange(e.target.value as AppLanguage)}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md bg-white dark:bg-gray-800"
+              className="w-full px-3 py-2 border border-hairline-strong rounded-lg bg-surface-paper text-ink-primary"
             >
               <option value="zh">{t('settings.langZh')}</option>
               <option value="en">{t('settings.langEn')}</option>
@@ -312,7 +312,7 @@ const Options: React.FC = () => {
 
           {/* Theme */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-ink-secondary mb-2">
               {t('settings.theme')}
             </label>
             <select
@@ -322,12 +322,53 @@ const Options: React.FC = () => {
                 setSettings({ ...settings, theme });
                 await updateSettings({ theme });
               }}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md bg-white dark:bg-gray-800"
+              className="w-full px-3 py-2 border border-hairline-strong rounded-lg bg-surface-paper text-ink-primary"
             >
               <option value="light">{t('settings.themeLight')}</option>
+              <option value="sepia">{t('settings.themeSepia')}</option>
               <option value="dark">{t('settings.themeDark')}</option>
               <option value="auto">{t('settings.themeAuto')}</option>
             </select>
+          </div>
+
+          {/* Keyboard Shortcuts */}
+          <div className="flex items-center justify-between">
+            <div>
+              <label className="text-sm font-medium text-ink-secondary">
+                {t('settings.enableKeyboardShortcuts')}
+              </label>
+              <p className="text-xs text-ink-muted">
+                {t('settings.enableKeyboardShortcutsDesc')}
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.enableKeyboardShortcuts ?? true}
+              onChange={(e) =>
+                setSettings({ ...settings, enableKeyboardShortcuts: e.target.checked })
+              }
+              className="w-4 h-4"
+            />
+          </div>
+
+          {/* Open Links In New Tab */}
+          <div className="flex items-center justify-between">
+            <div>
+              <label className="text-sm font-medium text-ink-secondary">
+                {t('settings.openLinksInNewTab')}
+              </label>
+              <p className="text-xs text-ink-muted">
+                {t('settings.openLinksInNewTabDesc')}
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.openLinksInNewTab ?? true}
+              onChange={(e) =>
+                setSettings({ ...settings, openLinksInNewTab: e.target.checked })
+              }
+              className="w-4 h-4"
+            />
           </div>
             </>
           )}
@@ -337,19 +378,21 @@ const Options: React.FC = () => {
 
           {/* Update Interval */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-ink-secondary mb-2">
               {t('settings.updateInterval')}
             </label>
             <Input
               type="number"
               min="5"
+              max="1440"
               value={settings.defaultUpdateInterval}
-              onChange={(e) =>
+              onChange={(e) => {
+                const parsed = parseInt(e.target.value, 10);
                 setSettings({
                   ...settings,
-                  defaultUpdateInterval: parseInt(e.target.value),
-                })
-              }
+                  defaultUpdateInterval: Number.isFinite(parsed) ? Math.max(5, Math.min(1440, parsed)) : 30,
+                });
+              }}
             />
           </div>
             </>
@@ -395,26 +438,27 @@ const Options: React.FC = () => {
 
           {/* Max Articles Per Feed */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-ink-secondary mb-2">
               {t('settings.maxArticlesPerFeed')}
             </label>
             <Input
               type="number"
               min="50"
-              max="1000"
+              max="2000"
               value={settings.maxArticlesPerFeed}
-              onChange={(e) =>
+              onChange={(e) => {
+                const parsed = parseInt(e.target.value, 10);
                 setSettings({
                   ...settings,
-                  maxArticlesPerFeed: parseInt(e.target.value),
-                })
-              }
+                  maxArticlesPerFeed: Number.isFinite(parsed) ? Math.max(50, Math.min(2000, parsed)) : 500,
+                });
+              }}
             />
           </div>
 
           {/* Article Retention */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-ink-secondary mb-2">
               {t('settings.articleRetentionDays')}
             </label>
             <Input
@@ -422,12 +466,13 @@ const Options: React.FC = () => {
               min="1"
               max="365"
               value={settings.articleRetentionDays}
-              onChange={(e) =>
+              onChange={(e) => {
+                const parsed = parseInt(e.target.value, 10);
                 setSettings({
                   ...settings,
-                  articleRetentionDays: parseInt(e.target.value),
-                })
-              }
+                  articleRetentionDays: Number.isFinite(parsed) ? Math.max(1, Math.min(365, parsed)) : 30,
+                });
+              }}
             />
           </div>
 
@@ -499,8 +544,63 @@ const Options: React.FC = () => {
                   className="w-4 h-4"
                 />
               </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-sm font-medium text-ink-secondary">
+                    {t('settings.compactView')}
+                  </label>
+                  <p className="text-xs text-ink-muted">
+                    {t('settings.compactViewDesc')}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.compactView ?? false}
+                  onChange={(e) =>
+                    setSettings({ ...settings, compactView: e.target.checked })
+                  }
+                  className="w-4 h-4"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-sm font-medium text-ink-secondary">
+                    {t('settings.showFeedIcons')}
+                  </label>
+                  <p className="text-xs text-ink-muted">
+                    {t('settings.showFeedIconsDesc')}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.showFeedIcons ?? true}
+                  onChange={(e) =>
+                    setSettings({ ...settings, showFeedIcons: e.target.checked })
+                  }
+                  className="w-4 h-4"
+                />
+              </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <label className="block text-sm font-medium text-ink-secondary mb-2">
+                  {t('settings.fontFamily')}
+                </label>
+                <select
+                  value={settings.fontFamily === 'system-ui' ? 'clean-sans' : settings.fontFamily || 'editorial-serif'}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      fontFamily: e.target.value,
+                    })
+                  }
+                  className="w-full px-3 py-2 border border-hairline-strong rounded-lg bg-surface-paper text-ink-primary"
+                >
+                  <option value="editorial-serif">{t('settings.fontSerif')}</option>
+                  <option value="clean-sans">{t('settings.fontSans')}</option>
+                  <option value="literary-mono">{t('settings.fontMono')}</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-ink-secondary mb-2">
                   {t('settings.fontSize')}
                 </label>
                 <select

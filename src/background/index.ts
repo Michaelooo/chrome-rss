@@ -1,7 +1,9 @@
 // Background service worker for Chrome extension
-import { db, getAllFeeds, getSettings, addDigest } from '../lib/storage/db';
+import { db, getAllFeeds, getFeedsByFolder, getSettings, addDigest, enforceRetentionPolicy } from '../lib/storage/db';
 import { feedFetcher } from '../lib/fetcher/feed-fetcher';
 import { updateUnreadBadge } from '../lib/chrome/badge';
+import { broadcastRefreshProgress } from '../lib/events/broadcast';
+import { getLocalDateString } from '../lib/utils';
 import { getAIConfig, chatCompletion, createAICompletionSession, getConfiguredAIProviders, isArtifactFromConfiguredProvider } from '../lib/ai/client';
 import { buildSummarizePrompt, buildDigestPrompt, buildTitleTranslationPrompt, buildBodyTranslationPrompt, buildAttentionAnalysisPrompt, parseJSONResponse } from '../lib/ai/prompts';
 import type {
@@ -36,9 +38,31 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 
   if (alarm.name === 'dailyDigest') {
+    await maybeRunScheduledRetention(true);
     await generateDailyDigest();
   }
 });
+
+const RETENTION_STORAGE_KEY = 'lastRetentionCleanupAt';
+const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+async function maybeRunScheduledRetention(force = false): Promise<void> {
+  try {
+    const now = Date.now();
+    if (!force && chrome.storage?.local?.get) {
+      const stored = await chrome.storage.local.get(RETENTION_STORAGE_KEY);
+      const last = Number(stored?.[RETENTION_STORAGE_KEY] || 0);
+      if (now - last < RETENTION_INTERVAL_MS) return;
+    }
+    await enforceRetentionPolicy();
+    await updateUnreadBadge();
+    if (chrome.storage?.local?.set) {
+      await chrome.storage.local.set({ [RETENTION_STORAGE_KEY]: now });
+    }
+  } catch (error) {
+    console.error('Scheduled retention cleanup failed:', error);
+  }
+}
 
 let activeRefresh: { force: boolean; done: Promise<void> } | undefined;
 
@@ -52,50 +76,93 @@ function updateAllFeeds(force = false): Promise<void> {
   return done;
 }
 
+async function refreshFeedBatch(targetFeeds: Feed[], force: boolean): Promise<{ updatedCount: number; newArticlesCount: number }> {
+  let updatedCount = 0;
+  let newArticlesCount = 0;
+  let completedCount = 0;
+  let failedCount = 0;
+
+  const byOrigin = new Map<string, Feed[]>();
+  for (const feed of targetFeeds) {
+    if (!force && Date.now() - feed.lastFetchTime < feed.updateInterval * 60_000) continue;
+    let origin = feed.url;
+    try { origin = new URL(feed.url).origin; } catch { /* Let the fetcher record invalid URLs. */ }
+    const group = byOrigin.get(origin);
+    if (group) group.push(feed);
+    else byOrigin.set(origin, [feed]);
+  }
+
+  let totalToFetch = 0;
+  for (const group of byOrigin.values()) totalToFetch += group.length;
+
+  if (totalToFetch > 0) {
+    broadcastRefreshProgress({
+      completed: 0,
+      total: totalToFetch,
+      failed: 0,
+      newArticles: 0,
+      done: false,
+    });
+  }
+
+  const groups = byOrigin.values();
+  async function updateOrigins() {
+    for (const group of groups) {
+      for (const [index, feed] of group.entries()) {
+        if (index > 0) await new Promise(resolve => setTimeout(resolve, 1000));
+        const result = await feedFetcher.updateFeedArticles(feed);
+        completedCount += 1;
+        if (result.success) {
+          updatedCount += 1;
+          newArticlesCount += result.newArticlesCount || 0;
+        } else {
+          failedCount += 1;
+        }
+        broadcastRefreshProgress({
+          completed: completedCount,
+          total: totalToFetch,
+          failed: failedCount,
+          newArticles: newArticlesCount,
+          currentFeedTitle: feed.title,
+          done: false,
+        });
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, byOrigin.size) }, updateOrigins));
+
+  if (totalToFetch > 0) {
+    broadcastRefreshProgress({
+      completed: totalToFetch,
+      total: totalToFetch,
+      failed: failedCount,
+      newArticles: newArticlesCount,
+      done: true,
+    });
+  }
+
+  return { updatedCount, newArticlesCount };
+}
+
 async function refreshFeeds(force: boolean) {
   console.log('Starting feed update...', force ? '(forced)' : '');
 
   try {
     const feeds = await getAllFeeds();
-    let updatedCount = 0;
-    let newArticlesCount = 0;
-
-    const byOrigin = new Map<string, Feed[]>();
-    for (const feed of feeds) {
-      if (!force && Date.now() - feed.lastFetchTime < feed.updateInterval * 60_000) continue;
-      let origin = feed.url;
-      try { origin = new URL(feed.url).origin; } catch { /* Let the fetcher record invalid URLs. */ }
-      const group = byOrigin.get(origin);
-      if (group) group.push(feed);
-      else byOrigin.set(origin, [feed]);
-    }
-
-    const groups = byOrigin.values();
-    async function updateOrigins() {
-      for (const group of groups) {
-        for (const [index, feed] of group.entries()) {
-          if (index > 0) await new Promise(resolve => setTimeout(resolve, 1000));
-          const result = await feedFetcher.updateFeedArticles(feed);
-          if (result.success) {
-            updatedCount++;
-            newArticlesCount += result.newArticlesCount || 0;
-          }
-        }
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(4, byOrigin.size) }, updateOrigins));
+    const { updatedCount, newArticlesCount } = await refreshFeedBatch(feeds, force);
     console.log(`Feed update complete. Updated ${updatedCount} feeds, ${newArticlesCount} new articles`);
     await updateUnreadBadge();
     // The reader and popup are extension pages and may both be closed.
     await chrome.runtime.sendMessage({ type: 'FEEDS_UPDATED' }).catch(() => {});
 
-    // Auto-summarize new articles if AI is enabled
-    await autoSummarizeNewArticles();
-
     // Show notification if there are new articles
     if (newArticlesCount > 0) {
       await showNotification(newArticlesCount);
     }
+
+    // Decouple slow AI auto-summarization & daily retention from blocking the refresh response
+    void autoSummarizeNewArticles().catch(error => console.error('Auto-summarize error:', error));
+    void maybeRunScheduledRetention(false);
   } catch (error) {
     console.error('Error updating feeds:', error);
   }
@@ -129,6 +196,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .then(result => sendResponse(result))
       .catch(error => sendResponse({ success: false, error: error.message }));
     return true; // Keep channel open for async response
+  }
+
+  if (message.type === 'UPDATE_FOLDER_FEEDS') {
+    updateFolderFeeds(message.folderId)
+      .then(result => sendResponse({ success: true, ...result }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
+    return true;
   }
 
   if (message.type === 'UPDATE_ALL_FEEDS') {
@@ -269,6 +343,15 @@ async function updateSingleFeed(feedId: string) {
 
   const result = await feedFetcher.updateFeedArticles(feed);
   await updateUnreadBadge();
+  await chrome.runtime.sendMessage({ type: 'FEEDS_UPDATED' }).catch(() => {});
+  return result;
+}
+
+async function updateFolderFeeds(folderId: string) {
+  const feeds = await getFeedsByFolder(folderId);
+  const result = await refreshFeedBatch(feeds, true);
+  await updateUnreadBadge();
+  await chrome.runtime.sendMessage({ type: 'FEEDS_UPDATED' }).catch(() => {});
   return result;
 }
 
@@ -1051,33 +1134,33 @@ async function generateDailyDigest() {
     throw new Error('AI 未配置，请在设置中启用 AI 并填写 API Key');
   }
 
-  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  const today = getLocalDateString(); // Local YYYY-MM-DD
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
 
-  const articles = await db.articles
-    .where('pubDate')
-    .above(cutoff)
-    .toArray();
+  const [articles, allFeeds] = await Promise.all([
+    db.articles.where('pubDate').above(cutoff).toArray(),
+    db.feeds.toArray(),
+  ]);
 
   if (articles.length === 0) {
     throw new Error('过去 24 小时内没有文章，无法生成简报');
   }
 
-  // Build input with feed titles
-  const inputArticles = await Promise.all(
-    articles.slice(0, 50).map(async (article) => {
-      const feed = await db.feeds.get(article.feedId);
-      return {
-        title: article.title,
-        summary: article.summary?.text
-          || truncateText(normalizeHtmlToText(article.description || ''), 200),
-        feedTitle: feed?.title || 'Unknown',
-        feedId: article.feedId,
-        articleId: article.id,
-        link: article.link,
-      };
-    })
-  );
+  const feedMap = new Map(allFeeds.map(feed => [feed.id, feed]));
+
+  // Build input with feed titles without N+1 queries
+  const inputArticles = articles.slice(0, 50).map((article) => {
+    const feed = feedMap.get(article.feedId);
+    return {
+      title: article.title,
+      summary: article.summary?.text
+        || truncateText(normalizeHtmlToText(article.description || ''), 200),
+      feedTitle: feed?.title || 'Unknown',
+      feedId: article.feedId,
+      articleId: article.id,
+      link: article.link,
+    };
+  });
 
   const messages = buildDigestPrompt(inputArticles);
   const completion = await chatCompletion(config, messages, content => {

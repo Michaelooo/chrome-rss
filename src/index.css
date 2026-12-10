@@ -3,45 +3,232 @@
 @tailwind utilities;
 
 :root {
-  --background: 0 0% 100%;
-  --foreground: 222.2 84% 4.9%;
-  --border: 214.3 31.8% 91.4%;
-  --primary: 221.2 83.2% 53.3%;
-  --primary-foreground: 210 40% 98%;
-  --secondary: 210 40% 96.1%;
-  --secondary-foreground: 222.2 47.4% 11.2%;
-  --muted: 210 40% 96.1%;
-  --muted-foreground: 215.4 16.3% 46.9%;
-  --accent: 210 40% 96.1%;
-  --accent-foreground: 222.2 47.4% 11.2%;
+  color-scheme: light;
+  --surface-rail: #f6f3ec;
+  --surface-list: #fbf9f5;
+  --surface-paper: #fdfcfa;
+  --surface-elevated: #ffffff;
+  --surface-hover: #efeae0;
+  --ink-primary: #1c1917;
+  --ink-secondary: #575049;
+  --ink-muted: #7d756b;
+  --border-subtle: #e7e1d6;
+  --border-strong: #d5cdc0;
+  --accent: #b84a24;
+  --accent-hover: #993a1b;
+  --accent-soft: rgba(184, 74, 36, 0.10);
+  --accent-ink: #ffffff;
+  --scrollbar-thumb: #9e9588;
+  --scrollbar-track: transparent;
+  --selection-bg: rgba(184, 74, 36, 0.18);
+
+  --background: 40 33% 99%;
+  --foreground: 24 10% 10%;
+  --border: 36 22% 87%;
+  --primary: 15 67% 43%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 38 25% 94%;
+  --secondary-foreground: 24 10% 10%;
+  --muted: 38 25% 94%;
+  --muted-foreground: 30 8% 45%;
+  --accent-hsl: 38 25% 94%;
+  --accent-foreground: 24 10% 10%;
+
+  accent-color: var(--accent);
 }
 
-.dark {
-  --background: 222.2 84% 4.9%;
-  --foreground: 210 40% 98%;
-  --border: 217.2 32.6% 17.5%;
-  --primary: 217.2 91.2% 59.8%;
-  --primary-foreground: 222.2 47.4% 11.2%;
-  --secondary: 217.2 32.6% 17.5%;
-  --secondary-foreground: 210 40% 98%;
-  --muted: 217.2 32.6% 17.5%;
-  --muted-foreground: 215 20.2% 65.1%;
-  --accent: 217.2 32.6% 17.5%;
-  --accent-foreground: 210 40% 98%;
+html[data-theme='sepia'] {
+  color-scheme: light;
+  --surface-rail: #eae0c9;
+  --surface-list: #f1e8d4;
+  --surface-paper: #f6efe0;
+  --surface-elevated: #faf4e6;
+  --surface-hover: #e2d5b9;
+  --ink-primary: #35291e;
+  --ink-secondary: #5e4d3a;
+  --ink-muted: #7e6b54;
+  --border-subtle: #dcd0b4;
+  --border-strong: #c8b896;
+  --accent: #9a3b1b;
+  --accent-hover: #7e2e14;
+  --accent-soft: rgba(154, 59, 27, 0.12);
+  --accent-ink: #fffaf0;
+  --scrollbar-thumb: #948266;
+  --scrollbar-track: transparent;
+  --selection-bg: rgba(154, 59, 27, 0.20);
+}
+
+html.dark,
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --surface-rail: #131210;
+  --surface-list: #181715;
+  --surface-paper: #1e1d1a;
+  --surface-elevated: #252420;
+  --surface-hover: #272521;
+  --ink-primary: #ebe5da;
+  --ink-secondary: #bdb5a8;
+  --ink-muted: #8b8377;
+  --border-subtle: #2d2b27;
+  --border-strong: #3f3c36;
+  --accent: #e57a4d;
+  --accent-hover: #ee8e64;
+  --accent-soft: rgba(229, 122, 77, 0.16);
+  --accent-ink: #1a1816;
+  --scrollbar-thumb: #666057;
+  --scrollbar-track: transparent;
+  --selection-bg: rgba(229, 122, 77, 0.28);
+
+  --background: 36 8% 11%;
+  --foreground: 38 28% 89%;
+  --border: 36 7% 17%;
+  --primary: 18 74% 60%;
+  --primary-foreground: 30 9% 10%;
+  --secondary: 36 7% 15%;
+  --secondary-foreground: 38 28% 89%;
+  --muted: 36 7% 15%;
+  --muted-foreground: 34 8% 55%;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: var(--surface-paper);
+    color: var(--ink-primary);
+    font-family: "Plus Jakarta Sans", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: var(--selection-bg);
+    color: var(--ink-primary);
+  }
+}
+
+.font-editorial-serif {
+  font-family: "Newsreader", "Source Serif 4", "Iowan Old Style", "Songti SC", "Noto Serif SC", "STSong", Georgia, serif;
+}
+
+.font-clean-sans {
+  font-family: "Plus Jakarta Sans", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.font-literary-mono {
+  font-family: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pane containment prevents cross-column layout reflow during resize & scrolling */
+.pane-isolated {
+  contain: layout style paint;
+}
+
+/* Standard accessible thin scrollbar with high-contrast thumb (>= 3:1) */
+.editorial-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .editorial-scroll {
+    scrollbar-width: auto;
+  }
+
+  .editorial-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .editorial-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  .editorial-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Compositor-only reading progress bar */
+.reader-progress-bar {
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+
+/* Subtle skeleton shimmer */
+@keyframes editorial-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--surface-hover) 25%,
+    var(--border-subtle) 50%,
+    var(--surface-hover) 75%
+  );
+  background-size: 200% 100%;
+  animation: editorial-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer {
+    animation: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @layer components {
   .article-content {
-    @apply max-w-none leading-relaxed text-gray-800 dark:text-gray-200;
+    color: var(--ink-primary);
+    line-height: 1.82;
+    letter-spacing: 0.005em;
+    max-width: none;
+    overflow-wrap: break-word;
   }
 
-  /* 早报类文章的导航目录样式优化 - 必须放在通用规则之前 */
-  .article-content > p:nth-child(-n+12) {
-    @apply my-1 !important;
+  .article-content p {
+    margin-top: 1.15em;
+    margin-bottom: 1.15em;
+    text-wrap: pretty;
   }
 
-  .article-content :where(p, ul, ol, pre, table, blockquote, img, video, iframe, figure) {
-    @apply my-4;
+  .article-content :where(ul, ol, pre, table, blockquote, img, video, iframe, figure) {
+    margin-top: 1.35em;
+    margin-bottom: 1.35em;
+  }
+
+  .article-content ul {
+    list-style-type: disc;
+    padding-left: 1.5em;
+  }
+
+  .article-content ol {
+    list-style-type: decimal;
+    padding-left: 1.5em;
+  }
+
+  .article-content li {
+    margin-top: 0.45em;
+    margin-bottom: 0.45em;
   }
 
   .article-content img {
@@ -49,76 +236,126 @@
   }
 
   .article-content :where(h1, h2, h3, h4) {
-    @apply mt-8 mb-4 font-semibold text-gray-900 dark:text-gray-100;
+    margin-top: 2em;
+    margin-bottom: 0.7em;
+    font-weight: 600;
+    line-height: 1.32;
+    letter-spacing: -0.015em;
+    color: var(--ink-primary);
+    text-wrap: balance;
+    scroll-margin-top: 4.5rem;
   }
 
   .article-content h1 {
-    @apply text-3xl;
+    font-size: 1.75em;
   }
 
   .article-content h2 {
-    @apply text-2xl;
+    font-size: 1.42em;
+    padding-bottom: 0.35em;
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .article-content h3 {
-    @apply text-xl;
+    font-size: 1.2em;
   }
 
   .article-content h4 {
-    @apply text-lg;
+    font-size: 1.06em;
   }
 
-  /* 覆盖 p 的通用规则，确保前12个段落使用紧凑间距 */
-  .article-content > p:nth-child(-n+12) {
-    margin-top: 0.25rem !important;
-    margin-bottom: 0.25rem !important;
+  .article-content hr {
+    margin: 2.25em auto;
+    border: 0;
+    border-top: 1px solid var(--border-subtle);
+    width: 40%;
   }
 
   .article-content pre {
-    @apply my-6 overflow-x-auto rounded-xl bg-gray-900 px-4 py-3 text-sm leading-relaxed text-gray-100 shadow-inner dark:bg-gray-950;
+    color-scheme: dark;
+    @apply my-6 overflow-x-auto rounded-xl bg-[#161513] px-4 py-3 text-sm leading-relaxed text-[#ece7dd] shadow-inner;
   }
 
   .article-content pre.article-code-block {
-    @apply my-0 h-full min-h-[48px] rounded-none border-0 bg-transparent px-5 py-4 text-sm leading-relaxed text-gray-100 shadow-none dark:text-gray-100;
+    @apply my-0 h-full min-h-[48px] rounded-none border-0 bg-transparent px-5 py-4 text-sm leading-relaxed text-[#ece7dd] shadow-none;
   }
 
   .article-content code:not(pre code) {
-    @apply rounded bg-gray-100 px-2 py-0.5 text-sm font-medium text-gray-800 dark:bg-gray-800 dark:text-gray-100;
+    background-color: var(--surface-hover);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-subtle);
+    @apply rounded px-1.5 py-0.5 text-[0.88em] font-medium font-mono;
   }
 
   .article-content blockquote {
-    @apply my-6 border-l-4 border-primary-200 bg-primary-50 px-4 py-2 italic text-gray-600 dark:border-primary-700 dark:bg-primary-900 dark:text-gray-300;
+    border-left: 3px solid var(--accent);
+    background-color: var(--accent-soft);
+    color: var(--ink-secondary);
+    @apply my-6 rounded-r-lg px-5 py-3.5 italic;
+  }
+
+  .article-content blockquote > p:first-child {
+    margin-top: 0;
+  }
+
+  .article-content blockquote > p:last-child {
+    margin-bottom: 0;
   }
 
   .article-content table {
-    @apply my-6 w-full overflow-hidden rounded-lg border border-gray-200 text-sm dark:border-gray-700;
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    border: 1px solid var(--border-subtle);
+    @apply my-6 w-full rounded-lg text-sm;
   }
 
   .article-content th {
-    @apply bg-gray-100 font-semibold dark:bg-gray-800;
+    background-color: var(--surface-rail);
+    color: var(--ink-primary);
+    @apply font-semibold text-left;
   }
 
   .article-content th,
   .article-content td {
-    @apply border border-gray-200 px-3 py-2 align-top dark:border-gray-700;
+    border: 1px solid var(--border-subtle);
+    @apply px-3.5 py-2.5 align-top;
   }
 
-  .article-link {
-    @apply inline-flex items-center gap-1 text-primary-600 transition-colors hover:text-primary-700 dark:text-primary-300 dark:hover:text-primary-200;
+  .article-content figcaption {
+    color: var(--ink-muted);
+    @apply mt-2 text-center text-xs;
+  }
+
+  .article-link,
+  .article-content a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    text-underline-offset: 3px;
+    transition: color 150ms ease, text-decoration-color 150ms ease;
+  }
+
+  .article-link:hover,
+  .article-content a:hover {
+    color: var(--accent-hover);
+    text-decoration-color: var(--accent-hover);
   }
 
   .article-image {
-    @apply my-6 w-full rounded-xl object-contain shadow-sm transition-transform duration-200 cursor-zoom-in;
+    @apply my-6 mx-auto block max-w-full rounded-lg object-contain transition-transform duration-200 cursor-zoom-in;
+    border: 1px solid var(--border-subtle);
   }
 
   .article-image:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 20px 45px -18px rgba(15, 23, 42, 0.35);
+    transform: translateY(-1px);
+    box-shadow: 0 14px 36px -16px rgba(15, 14, 12, 0.30);
   }
 
   .article-media,
   .article-embed {
-    @apply my-6 w-full rounded-xl border border-gray-200 dark:border-gray-700;
+    border: 1px solid var(--border-subtle);
+    @apply my-6 w-full rounded-xl;
   }
 
   .article-media {
@@ -130,7 +367,8 @@
   }
 
   .article-math {
-    @apply my-6 overflow-x-auto rounded-lg bg-gray-50 p-4 text-base leading-relaxed dark:bg-gray-800 dark:text-gray-100;
+    background-color: var(--surface-rail);
+    @apply my-6 overflow-x-auto rounded-lg p-4 text-base leading-relaxed;
   }
 
   .article-code {
@@ -138,23 +376,24 @@
   }
 
   .article-code-container {
-    @apply my-6 overflow-hidden rounded-xl border border-gray-200 bg-gray-950 text-gray-100 shadow-lg dark:border-gray-700 dark:bg-gray-900;
+    color-scheme: dark;
+    @apply my-6 overflow-hidden rounded-xl border border-white/10 bg-[#161513] text-[#ece7dd] shadow-md;
   }
 
   .article-code-toolbar {
-    @apply flex items-center justify-between gap-2 border-b border-white/10 bg-white/10 px-5 py-2 text-xs uppercase tracking-wide text-gray-100 backdrop-blur dark:border-white/5;
+    @apply flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-4 py-2 text-xs uppercase tracking-wider text-[#b7afa3];
   }
 
   .article-code-badge {
-    @apply rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-semibold text-gray-200 dark:bg-white/10 dark:text-gray-100;
+    @apply rounded bg-white/10 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-[#e3dcd0];
   }
 
   .article-code-copy {
-    @apply rounded-md border border-white/20 bg-white/10 px-2 py-1 text-[11px] font-medium text-gray-100 transition-colors hover:border-white/30 hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-primary-400/60 dark:border-white/15 dark:bg-white/10 dark:hover:border-white/25 dark:hover:bg-white/20;
+    @apply rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-[#ece7dd] transition-colors hover:border-white/30 hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400/60;
   }
 
   .article-image-failed {
-    @apply min-h-24 border border-dashed border-orange-400 bg-orange-50 opacity-40 dark:bg-orange-950/20;
+    @apply min-h-20 border border-dashed border-amber-500/60 bg-amber-50/40 opacity-50 dark:bg-amber-950/20;
   }
 
   .article-bilingual-block {
@@ -162,7 +401,12 @@
   }
 
   .article-translation-block {
-    @apply leading-8 text-gray-800 dark:text-gray-200;
+    color: var(--ink-primary);
+    border-left: 2px solid var(--border-strong);
+    padding-left: 0.85rem;
+    margin-top: 0.5rem;
+    margin-bottom: 1.25rem;
+    line-height: 1.85;
   }
 
   .article-translation-list-item {
@@ -171,36 +415,27 @@
 
   .article-content td > .article-translation-block,
   .article-content th > .article-translation-block {
-    @apply text-sm;
+    @apply text-sm border-l-0 pl-0 mt-1 mb-0;
   }
+
   .article-ai-highlight {
-    @apply cursor-help rounded px-0.5 text-inherit;
+    @apply cursor-help rounded-sm px-0.5 text-inherit;
   }
 
   .article-ai-highlight-conclusion {
-    @apply bg-yellow-200/90 dark:bg-yellow-700/60;
+    background-color: rgba(234, 179, 8, 0.28);
   }
 
   .article-ai-highlight-evidence {
-    @apply bg-blue-200/90 dark:bg-blue-700/60;
+    background-color: rgba(59, 130, 246, 0.22);
   }
 
   .article-ai-highlight-action {
-    @apply bg-green-200/90 dark:bg-green-700/60;
+    background-color: rgba(34, 197, 94, 0.24);
   }
 
   .article-highlight-block {
-    @apply border-l-4 border-amber-500 pl-3;
-  }
-
-  /* 文章内链接样式 - 为导航区域的链接添加主题色 */
-  .article-content > p a {
-    @apply text-primary-600 hover:text-primary-700 hover:underline dark:text-primary-400 dark:hover:text-primary-300;
-    text-underline-offset: 2px;
-  }
-
-  /* 第一个 h3 标题前添加分隔线，区分导航目录和正文 */
-  .article-content > h3:first-of-type {
-    @apply mt-8 pt-6 border-t border-gray-200 dark:border-gray-700;
+    border-left: 3px solid var(--accent);
+    @apply pl-3;
   }
 }
