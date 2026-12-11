@@ -2,28 +2,32 @@ name: Build and publish extension release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "*.*.*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Plain SemVer to validate and package, for example 1.1.0"
-        required: true
+        description: "Plain SemVer to validate and package (leave blank to use package.json version)"
+        required: false
         type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: extension-release-${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  group: extension-release-${{ github.ref == 'refs/heads/main' && 'main' || (github.event_name == 'push' && github.ref_name || inputs.version || 'manual') }}
   cancel-in-progress: false
 
 jobs:
   release:
+    if: >-
+      github.event_name != 'push' ||
+      (!startsWith(github.event.head_commit.message, 'chore(release):') &&
+       !contains(github.event.head_commit.message, '[skip ci]'))
     runs-on: ubuntu-latest
     env:
-      VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
-      ZIP_PATH: release/chrome-rss-reader-v${{ github.event_name == 'push' && github.ref_name || inputs.version }}.zip
       NOTES_PATH: release-notes.md
     steps:
       - name: Check out repository
@@ -31,72 +35,160 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Resolve release version
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            EVENT_MODE="workflow_dispatch"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            EVENT_MODE="push-tag"
+          else
+            EVENT_MODE="push-main"
+          fi
+
+          node scripts/resolve-release-version.js \
+            --event="$EVENT_MODE" \
+            --ref-name="${{ github.ref_name }}" \
+            --input-version="${{ inputs.version }}" \
+            --before-sha="${{ github.event.before }}" \
+            --apply \
+            --github-output="$GITHUB_OUTPUT"
+
+      - name: Skip release when not needed
+        if: steps.resolve.outputs.should_release != 'true'
+        run: echo "Skipping release (${{ steps.resolve.outputs.reason }})"
+
       - name: Set up pnpm
+        if: steps.resolve.outputs.should_release == 'true'
         uses: pnpm/action-setup@v4
 
       - name: Set up Node.js
+        if: steps.resolve.outputs.should_release == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
       - name: Verify tag belongs to main
-        if: github.event_name == 'push'
+        if: steps.resolve.outputs.should_release == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
         run: |
           git fetch origin main --no-tags
           git merge-base --is-ancestor "${GITHUB_SHA}" origin/main
 
       - name: Validate release metadata
-        run: node scripts/validate-release.js "$VERSION" --notes="$NOTES_PATH"
+        if: steps.resolve.outputs.should_release == 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            node scripts/validate-release.js "$VERSION" --notes="$NOTES_PATH"
+          else
+            node scripts/validate-release.js "$VERSION" --optional-changelog --notes="$NOTES_PATH"
+          fi
 
       - name: Install dependencies
+        if: steps.resolve.outputs.should_release == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Run tests
+        if: steps.resolve.outputs.should_release == 'true'
         run: pnpm test
 
       - name: Run type check
+        if: steps.resolve.outputs.should_release == 'true'
         run: pnpm type-check
 
       - name: Build extension ZIP
+        if: steps.resolve.outputs.should_release == 'true'
         run: pnpm build:zip
 
       - name: Validate built release
-        run: node scripts/validate-release.js "$VERSION" --dist --notes="$NOTES_PATH"
+        if: steps.resolve.outputs.should_release == 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            node scripts/validate-release.js "$VERSION" --dist --notes="$NOTES_PATH"
+          else
+            node scripts/validate-release.js "$VERSION" --dist --optional-changelog --notes="$NOTES_PATH"
+          fi
 
       - name: Generate SHA-256 checksum
+        if: steps.resolve.outputs.should_release == 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
         run: |
+          ZIP_NAME="chrome-rss-reader-v${VERSION}.zip"
           cd release
-          sha256sum "$(basename "$ZIP_PATH")" > "$(basename "$ZIP_PATH").sha256"
+          sha256sum "$ZIP_NAME" > "${ZIP_NAME}.sha256"
 
       - name: Upload dry-run artifacts
-        if: github.event_name == 'workflow_dispatch'
+        if: steps.resolve.outputs.should_release == 'true' && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: chrome-rss-reader-v${{ inputs.version }}-dry-run
+          name: chrome-rss-reader-v${{ steps.resolve.outputs.version }}-dry-run
           path: |
-            ${{ env.ZIP_PATH }}
-            ${{ env.ZIP_PATH }}.sha256
+            release/chrome-rss-reader-v${{ steps.resolve.outputs.version }}.zip
+            release/chrome-rss-reader-v${{ steps.resolve.outputs.version }}.zip.sha256
             ${{ env.NOTES_PATH }}
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
 
+      - name: Commit auto-bumped version and push tag
+        if: steps.resolve.outputs.should_release == 'true' && github.event_name == 'push' && github.ref_type == 'branch'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          AUTO_BUMPED: ${{ steps.resolve.outputs.auto_bumped }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "$AUTO_BUMPED" = "true" ]; then
+            git add package.json manifest.json
+            git commit -m "chore(release): ${VERSION} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+          git tag -a "$VERSION" -m "Release $VERSION"
+          git push origin "refs/tags/$VERSION"
+
       - name: Create or update GitHub Release
-        if: github.event_name == 'push'
+        if: steps.resolve.outputs.should_release == 'true' && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          PREVIOUS_TAG: ${{ steps.resolve.outputs.previous_tag }}
         run: |
+          ZIP_PATH="release/chrome-rss-reader-v${VERSION}.zip"
           if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release edit "$VERSION" \
-              --title "Chrome RSS Reader $VERSION" \
-              --notes-file "$NOTES_PATH"
+            if [ -s "$NOTES_PATH" ]; then
+              gh release edit "$VERSION" \
+                --title "Chrome RSS Reader $VERSION" \
+                --notes-file "$NOTES_PATH"
+            else
+              gh release edit "$VERSION" \
+                --title "Chrome RSS Reader $VERSION"
+            fi
           else
-            gh release create "$VERSION" \
-              --verify-tag \
-              --title "Chrome RSS Reader $VERSION" \
-              --notes-file "$NOTES_PATH"
+            if [ -s "$NOTES_PATH" ]; then
+              gh release create "$VERSION" \
+                --verify-tag \
+                --title "Chrome RSS Reader $VERSION" \
+                --notes-file "$NOTES_PATH"
+            elif [ -n "$PREVIOUS_TAG" ]; then
+              gh release create "$VERSION" \
+                --verify-tag \
+                --title "Chrome RSS Reader $VERSION" \
+                --generate-notes \
+                --notes-start-tag "$PREVIOUS_TAG"
+            else
+              gh release create "$VERSION" \
+                --verify-tag \
+                --title "Chrome RSS Reader $VERSION" \
+                --generate-notes
+            fi
           fi
           gh release upload "$VERSION" \
             "$ZIP_PATH" \
-            "$ZIP_PATH.sha256" \
+            "${ZIP_PATH}.sha256" \
             --clobber

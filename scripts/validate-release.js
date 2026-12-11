@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
 const version = args.find(arg => !arg.startsWith('--'));
 const checkDist = args.includes('--dist');
+const optionalChangelog = args.includes('--optional-changelog');
 const notesArg = args.find(arg => arg.startsWith('--notes='));
 const notesPath = resolve(root, notesArg?.slice('--notes='.length) || 'release-notes.md');
 
@@ -36,20 +37,30 @@ const changelog = readFileSync(resolve(root, 'CHANGELOG.md'), 'utf8');
 const escapedVersion = version.replace(/\./g, '\\.');
 const headingPattern = new RegExp(`^## \\[${escapedVersion}\\](?: - .+)?$`, 'gm');
 const headings = [...changelog.matchAll(headingPattern)];
-if (headings.length !== 1) {
-  fail(`CHANGELOG.md 必须且只能包含一个 ## [${version}] 正式版本段`);
+
+if (headings.length > 1) {
+  fail(`CHANGELOG.md 包含多个重复的 ## [${version}] 版本段`);
 }
 
-const sectionStart = headings[0].index + headings[0][0].length;
-const remaining = changelog.slice(sectionStart);
-const nextHeading = remaining.search(/^## \[/m);
-const section = (nextHeading >= 0 ? remaining.slice(0, nextHeading) : remaining)
-  .replace(/\n---\s*$/, '')
-  .trim();
-if (!section) {
-  fail(`CHANGELOG.md 的 ${version} 版本说明为空`);
+if (headings.length === 1) {
+  const sectionStart = headings[0].index + headings[0][0].length;
+  const remaining = changelog.slice(sectionStart);
+  const nextHeading = remaining.search(/^## \[/m);
+  const section = (nextHeading >= 0 ? remaining.slice(0, nextHeading) : remaining)
+    .replace(/\n---\s*$/, '')
+    .trim();
+  if (!section) {
+    fail(`CHANGELOG.md 的 ${version} 版本说明为空`);
+  }
+  writeFileSync(notesPath, `${section}\n`);
+} else if (optionalChangelog) {
+  if (existsSync(notesPath)) {
+    rmSync(notesPath, { force: true });
+  }
+  console.log(`CHANGELOG.md 未包含 ## [${version}]，发布时将使用 GitHub 自动生成的变更说明`);
+} else {
+  fail(`CHANGELOG.md 必须且只能包含一个 ## [${version}] 正式版本段`);
 }
-writeFileSync(notesPath, `${section}\n`);
 
 if (checkDist) {
   if (!existsSync(resolve(root, 'dist/manifest.json'))) {

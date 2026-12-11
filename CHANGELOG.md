@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
+### 性能引擎全面升级
+
+- IndexedDB 升级至 v10，新增稀疏 `starredAt` 与 `[feedId+guid]` 复合索引，彻底消除 `store` 与存储统计中的全表 `articles.toArray()` 扫描
+- 文章列表改为索引驱动的 120 篇无限分页查询与轻量投影状态，移除渲染期 `div.innerHTML` 文本解析与隐蔽图片请求，搜索支持 150ms 防抖
+- 滚动标已读改为 `Virtuoso.rangeChanged` + 250ms 单事务批处理，彻底消除每项 `IntersectionObserver` 与重排风暴
+- 阅读器引入 24 篇内存 LRU + 复用已落库 `ArticleDocument` + 并行区块哈希 + 空闲预热下 2 篇，实现切篇瞬开
+- 抓源支持 `ETag`/`Last-Modified` 304 跳过、请求超时、`[feedId+guid]` 键去重、`BroadcastChannel` 实时进度推送、异步解耦自动摘要、后台保留策略与防旧文循环重导
+- OPML 导入升级为 4 并发带进度条并复用同名文件夹；分栏拖拽改为 `requestAnimationFrame` 更新 CSS 变量
+
+### Editorial Craft 视觉与交互重构
+
+- 新增日光纸感（Light）/ 暖羊皮纸（Sepia）/ 深墨夜读（Dark）三套纸感主题与衬线/无衬线/等宽阅读字体预设
+- 全新阅读体验：2px 合成层阅读进度条、44px 极简粘性工具条、`Aa` 外观浮层、长文自动大纲 TOC、画廊缩放灯箱
+- 完整键盘流与效率工具：`Cmd/Ctrl+K` 命令面板、`j/k/m/s/v/o/f/t/a/r///z/1/2/3/?` 快捷键、沉浸禅模式、列表/紧凑/卡片三视图与四向排序、智能视图「今天」、侧栏右键单源/文件夹刷新与全量标已读（支持精准撤销 Toast）
+- Popup 与 Options 页面全面对齐纸感审美，Popup 支持直达主阅读器对应文章与 `force: true` 强制刷新
+
+### 缺陷修复与自动化发布
+
+- 集中修复 20 项体验与稳定性问题：空列表隐藏筛选栏、快速切源/切篇竞态串台、译文/双语视图 DOM 增强失效、切篇不回顶、右键菜单滚动监听泄漏、Favicon 兜底与错误源提示、本地日期每日简报、RSS 解析器未闭合标签与 CDATA 二次解码、旧文清理级联删关联表与未读数重算、`add-tag` 过滤落库、替换原生阻塞 `alert`/`confirm` 等
+- 升级 GitHub Actions 发布工作流：合并至 `main` 后自动检测/递增版本号、验证测试与打包、自动打 SemVer 标签并发布 GitHub Release 产物
+
+---
 ## [1.2.0] - 2026-08-05
 
 ### 新增
