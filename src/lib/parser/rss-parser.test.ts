@@ -79,4 +79,53 @@ describe('RSSParser hardening and format support', () => {
     const feed = await rssParser.parse(xml);
     expect(feed.items[0].description).toContain('https://photo.example/sunset.jpg');
   });
+
+  it('extracts torrent enclosures, magnets and nyaa metadata', async () => {
+    const xml = `<rss version="2.0" xmlns:nyaa="https://nyaa.example/ns">
+      <channel><title>Anime</title>
+        <item>
+          <title>[Group] Show - 01 [1080p]</title>
+          <link>https://nyaa.example/view/1</link>
+          <description><![CDATA[
+            <a href="https://nyaa.example/download/1.torrent">Torrent</a>
+            <a href="magnet:?xt=urn:btih:abcdef123456">Magnet</a>
+          ]]></description>
+          <enclosure url="https://nyaa.example/download/1.torrent" type="application/x-bittorrent" length="12345" />
+          <nyaa:seeders>12</nyaa:seeders>
+          <nyaa:leechers>3</nyaa:leechers>
+          <nyaa:category>Anime</nyaa:category>
+          <nyaa:size>1.2 GiB</nyaa:size>
+        </item>
+      </channel></rss>`;
+
+    const feed = await rssParser.parse(xml);
+    const item = feed.items[0];
+
+    expect(item.enclosures).toEqual([
+      {
+        url: 'https://nyaa.example/download/1.torrent',
+        type: 'application/x-bittorrent',
+        length: 12345,
+      },
+    ]);
+    expect(item.magnets).toContain('magnet:?xt=urn:btih:abcdef123456');
+    expect(item.seeders).toBe(12);
+    expect(item.leechers).toBe(3);
+    expect(item.category).toBe('Anime');
+    expect(item.size).toBe('1.2 GiB');
+  });
+
+  it('creates a magnet link from nyaa:infoHash when the item has no enclosure', async () => {
+    const xml = `<rss version="2.0" xmlns:nyaa="https://nyaa.example/ns">
+      <channel><title>Anime</title>
+        <item>
+          <title>[Group] Show - 02 [1080p]</title>
+          <link>https://nyaa.example/view/2</link>
+          <nyaa:infoHash>ABCDEF123456</nyaa:infoHash>
+        </item>
+      </channel></rss>`;
+
+    const feed = await rssParser.parse(xml);
+    expect(feed.items[0].magnets).toEqual(['magnet:?xt=urn:btih:abcdef123456']);
+  });
 });

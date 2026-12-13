@@ -251,7 +251,7 @@ function extractAttachments(
 
   const magnets = collectMagnets(
     [source.description, source.content, ...enclosureMagnets.map(enclosure => enclosure.url)],
-    enclosures.some(enclosure => enclosure.type === TORRENT_MIME) ? infoHash : undefined
+    infoHash
   );
 
   return {

@@ -2,7 +2,10 @@
 import { db, getAllFeeds, getFeedsByFolderTree, getSettings, addDigest, enforceRetentionPolicy } from '../lib/storage/db';
 import { feedFetcher } from '../lib/fetcher/feed-fetcher';
 import { updateUnreadBadge } from '../lib/chrome/badge';
-import { broadcastRefreshProgress } from '../lib/events/broadcast';
+import {
+  broadcastRefreshProgress,
+  type RefreshProgressEvent,
+} from '../lib/events/broadcast';
 import { getLocalDateString } from '../lib/utils';
 import { getAIConfig, chatCompletion, createAICompletionSession, getConfiguredAIProviders, isArtifactFromConfiguredProvider } from '../lib/ai/client';
 import { buildSummarizePrompt, buildDigestPrompt, buildTitleTranslationPrompt, buildBodyTranslationPrompt, buildAttentionAnalysisPrompt, parseJSONResponse } from '../lib/ai/prompts';
@@ -65,6 +68,14 @@ async function maybeRunScheduledRetention(force = false): Promise<void> {
 }
 
 let activeRefresh: { force: boolean; done: Promise<void> } | undefined;
+let currentRefreshProgress: RefreshProgressEvent | null = null;
+
+function publishRefreshProgress(payload: Omit<RefreshProgressEvent, 'type'>): void {
+  currentRefreshProgress = payload.done
+    ? null
+    : { type: 'FEED_REFRESH_PROGRESS', ...payload };
+  broadcastRefreshProgress(payload);
+}
 
 function updateAllFeeds(force = false): Promise<void> {
   if (activeRefresh) {
@@ -96,7 +107,7 @@ async function refreshFeedBatch(targetFeeds: Feed[], force: boolean): Promise<{ 
   for (const group of byOrigin.values()) totalToFetch += group.length;
 
   if (totalToFetch > 0) {
-    broadcastRefreshProgress({
+    publishRefreshProgress({
       completed: 0,
       total: totalToFetch,
       failed: 0,
@@ -118,7 +129,7 @@ async function refreshFeedBatch(targetFeeds: Feed[], force: boolean): Promise<{ 
         } else {
           failedCount += 1;
         }
-        broadcastRefreshProgress({
+        publishRefreshProgress({
           completed: completedCount,
           total: totalToFetch,
           failed: failedCount,
@@ -132,7 +143,7 @@ async function refreshFeedBatch(targetFeeds: Feed[], force: boolean): Promise<{ 
   await Promise.all(Array.from({ length: Math.min(4, byOrigin.size) }, updateOrigins));
 
   if (totalToFetch > 0) {
-    broadcastRefreshProgress({
+    publishRefreshProgress({
       completed: totalToFetch,
       total: totalToFetch,
       failed: failedCount,
@@ -217,6 +228,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .then(() => sendResponse({ success: true }))
       .catch(error => sendResponse({ success: false, error: error.message }));
     return true;
+  }
+
+  if (message.type === 'GET_REFRESH_PROGRESS') {
+    sendResponse({ success: true, progress: currentRefreshProgress });
+    return false;
   }
 
   if (message.type === 'RESET_ALARM') {

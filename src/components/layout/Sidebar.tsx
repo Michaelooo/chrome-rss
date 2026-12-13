@@ -62,11 +62,14 @@ type DragPayload =
   | { type: 'folder'; id: string };
 type SelectableItem = { key: string; feedIds: string[]; folderId?: string };
 
+/** 文件夹每深一层相对父级的缩进量；也是树状引导线分支的长度基准 */
+const FOLDER_INDENT = 20;
+
 /** TEST 实验室：文件夹层级底色，父级最深、子级逐层变浅 */
 const FOLDER_DEPTH_TINTS = [
-  { bg: 'bg-gray-400/60 dark:bg-gray-600/80', hover: 'hover:bg-gray-400/80 dark:hover:bg-gray-600' },
-  { bg: 'bg-gray-300/80 dark:bg-gray-700/80', hover: 'hover:bg-gray-300 dark:hover:bg-gray-700' },
-  { bg: 'bg-gray-200 dark:bg-gray-800/70', hover: 'hover:bg-gray-300/80 dark:hover:bg-gray-700' },
+  'sidebar-tree-folder-depth-0',
+  'sidebar-tree-folder-depth-1',
+  'sidebar-tree-folder-depth-2',
 ] as const;
 
 function CountBadge({ count, active = false }: { count: number; active?: boolean }) {
@@ -145,6 +148,7 @@ export const Sidebar: React.FC = () => {
 
   const showFeedIcons = settings?.showFeedIcons !== false;
   const experimentalSidebarTree = settings?.experimentalSidebarTree === true;
+  const experimentalSidebarColors = settings?.experimentalSidebarColors === true;
 
   const rootFeeds = useMemo(
     () =>
@@ -743,11 +747,15 @@ export const Sidebar: React.FC = () => {
             onClick: () => void handleMarkScopeRead({ feedId: feed.id }),
             disabled: (feed.unreadCount ?? 0) === 0,
           },
-          {
-            label: t('sidebar.setColor'),
-            icon: <Palette className="w-3.5 h-3.5" />,
-            onClick: () => openFeedColor(feed),
-          },
+          ...(experimentalSidebarColors
+            ? [
+                {
+                  label: t('sidebar.setColor'),
+                  icon: <Palette className="w-3.5 h-3.5" />,
+                  onClick: () => openFeedColor(feed),
+                },
+              ]
+            : []),
           {
             label: t('sidebar.edit'),
             icon: <Pencil className="w-3.5 h-3.5" />,
@@ -803,16 +811,21 @@ export const Sidebar: React.FC = () => {
               : undefined
           }
           className={cn(
-            'w-full max-w-full min-w-0 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
-            indent && 'pl-7',
+            'w-full max-w-full min-w-0 flex items-center gap-2 rounded-md transition-colors',
+            experimentalSidebarTree
+              ? cn('min-h-[30px] py-1 text-xs', indent ? 'pl-8 pr-3' : 'px-3 pr-8')
+              : cn('px-2.5 py-1.5 text-[13px]', indent && 'pl-7'),
             isSelected
               ? 'bg-editorial-accent-soft text-editorial-accent font-medium'
-              : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary',
+              : cn(
+                  'text-ink-secondary hover:text-ink-primary',
+                  !experimentalSidebarTree && 'hover:bg-surface-hover'
+                ),
             experimentalSidebarTree &&
               !isSelected &&
-              'rounded-md bg-gray-200/70 hover:bg-gray-300/70 dark:bg-gray-800/60 dark:hover:bg-gray-700/70',
+              'sidebar-tree-feed rounded-md',
             selectedFeedIds.has(feed.id) &&
-              'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50',
+              'sidebar-multi-select',
             dragging?.type === 'feed' && dragging.id === feed.id && 'opacity-50'
           )}
         >
@@ -842,11 +855,25 @@ export const Sidebar: React.FC = () => {
     const isExpanded = folder.isExpanded ?? true;
     const isSelected = uiState.selectedFolderId === folder.id && !uiState.specialView;
     const isDropTarget = dropTarget?.type === 'folder' && dropTarget.id === folder.id;
-    const indentStyle = !experimentalSidebarTree && depth > 0
-      ? { marginLeft: `${depth * 14}px`, width: `calc(100% - ${depth * 14}px)` }
-      : undefined;
-    const tint = FOLDER_DEPTH_TINTS[Math.min(depth, FOLDER_DEPTH_TINTS.length - 1)];
-
+    const indentStyle = depth === 0
+      ? undefined
+      : experimentalSidebarTree
+        ? {
+            marginLeft: `${FOLDER_INDENT}px`,
+            width: `calc(100% - ${FOLDER_INDENT}px)`,
+          }
+        : {
+            marginLeft: `${depth * 14}px`,
+            width: `calc(100% - ${depth * 14}px)`,
+          };
+    const childItems: Array<
+      | { type: 'folder'; node: FolderTreeNode }
+      | { type: 'feed'; feed: Feed }
+    > = [
+      ...node.children.map(child => ({ type: 'folder' as const, node: child })),
+      ...folderFeeds.map(feed => ({ type: 'feed' as const, feed })),
+    ];
+    const folderTint = FOLDER_DEPTH_TINTS[Math.min(depth, FOLDER_DEPTH_TINTS.length - 1)];
     return (
       <div key={folder.id} style={indentStyle} className="w-full max-w-full overflow-hidden">
         <ContextMenu
@@ -870,12 +897,16 @@ export const Sidebar: React.FC = () => {
               onClick: () => void handleMarkScopeRead({ folderId: folder.id }),
               disabled: folderUnread === 0,
             },
-            {
-              label: t('sidebar.setColor'),
-              icon: <Palette className="w-3.5 h-3.5" />,
-              onClick: () => openFolderColor(folder),
-              dividerBefore: true,
-            },
+            ...(experimentalSidebarColors
+              ? [
+                  {
+                    label: t('sidebar.setColor'),
+                    icon: <Palette className="w-3.5 h-3.5" />,
+                    onClick: () => openFolderColor(folder),
+                    dividerBefore: true,
+                  },
+                ]
+              : []),
             {
               label: t('sidebar.editInfo'),
               icon: <Pencil className="w-3.5 h-3.5" />,
@@ -905,15 +936,15 @@ export const Sidebar: React.FC = () => {
                 : undefined
             }
             className={cn(
-              'flex w-full max-w-full min-w-0 items-center rounded-lg text-[13px] transition-colors',
+              'flex w-full max-w-full min-w-0 items-center overflow-hidden rounded-md transition-colors',
+              experimentalSidebarTree ? 'min-h-9 gap-1 text-sm font-semibold' : 'text-[13px]',
               isSelected
                 ? 'bg-editorial-accent-soft text-editorial-accent font-medium'
-                : 'text-ink-primary hover:bg-surface-hover',
-              experimentalSidebarTree && !isSelected && tint.bg,
-              experimentalSidebarTree && !isSelected && tint.hover,
+                : cn('text-ink-primary', !experimentalSidebarTree && 'hover:bg-surface-hover'),
+              experimentalSidebarTree && !isSelected && cn('sidebar-tree-folder', folderTint),
               selectedFolderIds.has(folder.id) &&
-                'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50',
-              isDropTarget && 'ring-2 ring-editorial-accent/60'
+                'sidebar-multi-select',
+              isDropTarget && 'sidebar-drop-target'
             )}
           >
             <button
@@ -923,9 +954,18 @@ export const Sidebar: React.FC = () => {
                 e.stopPropagation();
                 void handleToggleFolderExpand(folder);
               }}
-              className="p-1.5 text-ink-muted hover:text-ink-primary"
+              className={cn(
+                'text-ink-muted hover:text-ink-primary',
+                experimentalSidebarTree
+                  ? 'flex w-6 items-center justify-center self-stretch rounded-l-md p-1 hover:bg-surface-hover'
+                  : 'rounded p-1.5'
+              )}
             >
-              {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              {isExpanded ? (
+                <ChevronDown className={experimentalSidebarTree ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
+              ) : (
+                <ChevronRight className={experimentalSidebarTree ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
+              )}
             </button>
             <button
               type="button"
@@ -953,45 +993,68 @@ export const Sidebar: React.FC = () => {
                   folderFeedIds.get(folder.id) ?? []
                 );
               }}
-              className="flex-1 min-w-0 flex items-center gap-2 py-1.5 pr-2.5 text-left"
+              className={cn(
+                'flex-1 min-w-0 flex items-center gap-2 text-left',
+                experimentalSidebarTree ? 'min-h-9 py-1.5 pl-1 pr-3' : 'py-1.5 pr-2.5'
+              )}
             >
-              <Folder className="w-3.5 h-3.5 flex-shrink-0 opacity-75" />
+              <Folder
+                className={cn(
+                  'flex-shrink-0 opacity-75',
+                  experimentalSidebarTree ? 'h-4 w-4' : 'h-3.5 w-3.5'
+                )}
+              />
               <span className="min-w-0 flex-1 truncate">{folder.name}</span>
               <CountBadge count={folderUnread} active={isSelected} />
             </button>
           </div>
         </ContextMenu>
         {isExpanded && (
-          <div
-            className={cn(
-              'mt-0.5 space-y-0.5',
-              experimentalSidebarTree &&
-                'relative ml-3 border-l border-gray-300/80 pl-2 dark:border-gray-600/80'
-            )}
-          >
-            {node.children.map(child => (
-              <div
-                key={child.folder.id}
-                className={cn(
-                  experimentalSidebarTree &&
-                    "relative before:absolute before:-left-2 before:top-4 before:h-px before:w-2 before:bg-gray-300 before:content-[''] dark:before:bg-gray-600"
-                )}
-              >
-                {renderFolder(child, depth + 1)}
-              </div>
-            ))}
-            {folderFeeds.map(feed => (
-              <div
-                key={feed.id}
-                className={cn(
-                  experimentalSidebarTree &&
-                    "relative before:absolute before:-left-2 before:top-4 before:h-px before:w-2 before:bg-gray-300 before:content-[''] dark:before:bg-gray-600"
-                )}
-              >
-                {renderFeedItem(feed, true)}
-              </div>
-            ))}
-          </div>
+          experimentalSidebarTree ? (
+            <div className="relative w-full max-w-full overflow-hidden space-y-0">
+              {childItems.map((item, index) => {
+              const isLast = index === childItems.length - 1;
+              // 文件夹行 36px、订阅源行 30px；分支落在各自行的垂直中心
+              const rowMid = item.type === 'folder' ? 18 : 15;
+              const previousItem = index > 0 ? childItems[index - 1] : null;
+              // 组与组之间留 8px，同一组内的订阅源之间留 4px
+              const itemPad =
+                index === 0 || item.type === 'folder' || previousItem?.type === 'folder'
+                  ? 8
+                  : 4;
+
+              return (
+                <div
+                  key={item.type === 'folder' ? item.node.folder.id : item.feed.id}
+                  className="relative"
+                  style={itemPad ? { paddingTop: `${itemPad}px` } : undefined}
+                >
+                  {/* 竖线从父级下箭头位置往下走；最后一项只画到自身中线，避免小尾巴 */}
+                  <span
+                    aria-hidden="true"
+                    className="sidebar-tree-branch pointer-events-none absolute left-3 top-0 w-0.5"
+                    style={isLast ? { height: `${itemPad + rowMid}px` } : { bottom: 0 }}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="sidebar-tree-branch pointer-events-none absolute left-3 h-0.5 w-2"
+                    style={{ top: `${itemPad + rowMid}px` }}
+                  />
+                  {item.type === 'folder' ? (
+                    renderFolder(item.node, depth + 1)
+                  ) : (
+                    <div className="ml-5">{renderFeedItem(item.feed, true)}</div>
+                  )}
+                </div>
+              );
+              })}
+            </div>
+          ) : (
+            <div className="mt-0.5 space-y-0.5">
+              {node.children.map(child => renderFolder(child, depth + 1))}
+              {folderFeeds.map(feed => renderFeedItem(feed, true))}
+            </div>
+          )
         )}
       </div>
     );
@@ -1006,7 +1069,7 @@ export const Sidebar: React.FC = () => {
     );
 
   return (
-    <div className="h-full w-full max-w-full min-w-0 overflow-hidden flex flex-col">
+    <div className="sidebar-tree-focus h-full w-full max-w-full min-w-0 overflow-hidden flex flex-col">
       <div className="px-3 py-2.5 border-b border-hairline flex items-center justify-between">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
           {t('sidebar.feeds')}
@@ -1131,42 +1194,44 @@ export const Sidebar: React.FC = () => {
             <Button
               variant="ghost"
               size="sm"
-              className="px-2 text-xs"
+              className="px-2"
               onClick={handleRefreshSelected}
               title={t('sidebar.refreshSelected')}
+              aria-label={t('sidebar.refreshSelected')}
             >
-              <RefreshCw className="mr-1 h-3.5 w-3.5" />
-              {t('sidebar.refreshSelected')}
+              <RefreshCw className="h-3.5 w-3.5" />
             </Button>
+            {experimentalSidebarColors && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="px-2"
+                onClick={openSelectionColor}
+                title={t('sidebar.setColor')}
+                aria-label={t('sidebar.setColor')}
+              >
+                <Palette className="h-3.5 w-3.5" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
-              className="px-2 text-xs"
-              onClick={openSelectionColor}
-              title={t('sidebar.setColor')}
-            >
-              <Palette className="mr-1 h-3.5 w-3.5" />
-              {t('sidebar.setColor')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="px-2 text-xs"
+              className="px-2"
               onClick={() => setShowMoveFeeds(true)}
               title={t('sidebar.moveSelected')}
+              aria-label={t('sidebar.moveSelected')}
             >
-              <Folder className="mr-1 h-3.5 w-3.5" />
-              {t('sidebar.moveSelected')}
+              <Folder className="h-3.5 w-3.5" />
             </Button>
             <Button
               variant="ghost"
               size="sm"
-              className="px-2 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+              className="px-2 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
               onClick={() => setShowBatchDelete(true)}
               title={t('sidebar.deleteSelected')}
+              aria-label={t('sidebar.deleteSelected')}
             >
-              <Trash2 className="mr-1 h-3.5 w-3.5" />
-              {t('sidebar.deleteSelected')}
+              <Trash2 className="h-3.5 w-3.5" />
             </Button>
             <Button
               variant="ghost"

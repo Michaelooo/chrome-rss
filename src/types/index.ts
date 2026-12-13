@@ -332,6 +332,8 @@ export interface Settings {
   experimentalSidebarTree: boolean;
   /** TEST 实验室：下载按钮与种子/磁力下载 */
   experimentalDownloads: boolean;
+  /** TEST 实验室：右键菜单中的颜色设置入口 */
+  experimentalSidebarColors: boolean;
   articleTitleLines: 1 | 2 | 3;
   articleExcerptLines: 1 | 2 | 3;
 }

@@ -146,6 +146,7 @@ const defaultSettings = {
   popupRecentDays: POPUP_RECENT_TIME_WINDOW_DAYS,
   experimentalSidebarTree: false,
   experimentalDownloads: false,
+  experimentalSidebarColors: false,
   articleTitleLines: 1 as const,
   articleExcerptLines: 2 as const,
 };
@@ -224,6 +225,7 @@ export function normalizeSettings(partial: Partial<Settings>): Settings {
         : defaultSettings.popupRecentDays,
     experimentalSidebarTree: partial.experimentalSidebarTree === true,
     experimentalDownloads: partial.experimentalDownloads === true,
+    experimentalSidebarColors: partial.experimentalSidebarColors === true,
     disableDailyDigest: partial.disableDailyDigest === true,
   };
 }
@@ -234,6 +236,21 @@ export async function initializeSettings(): Promise<void> {
   if (count === 0) {
     await db.settings.add({ ...defaultSettings });
   }
+}
+
+/** 将所有设置恢复为默认值，返回恢复后的设置 */
+export async function resetSettings(): Promise<Settings> {
+  const defaults = normalizeSettings({});
+  const existing = await db.settings.toArray();
+  if (existing.length > 0) {
+    await db.settings.put({
+      ...defaults,
+      id: (existing[0] as Settings & { id: number }).id,
+    } as Settings & { id: number });
+  } else {
+    await db.settings.add(defaults);
+  }
+  return defaults;
 }
 
 // Feed operations

@@ -4,6 +4,7 @@ import { Check, Copy, Download, ChevronDown } from 'lucide-react';
 import type { Article, FeedEnclosure } from '@/types';
 import { Button } from '@/components/ui/Button';
 import {
+  collectMagnets,
   collectTorrents,
   copyText,
   downloadTorrent,
@@ -29,7 +30,7 @@ export const TorrentActions: React.FC<TorrentActionsProps> = ({ article }) => {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const torrents = collectTorrents(article);
-  const magnet = article.magnets?.[0];
+  const magnet = collectMagnets(article)[0];
   // 有些站用 length=1 作为占位，不能显示成 0B/1B 误导用户
   const reportedSize = article.size && !/^[01]\s*B$/i.test(article.size.trim())
     ? article.size.trim()
@@ -95,7 +96,7 @@ export const TorrentActions: React.FC<TorrentActionsProps> = ({ article }) => {
             </div>
           )}
         </div>
-      ) : (
+      ) : !magnet ? (
         <Button
           variant="ghost"
           size="sm"
@@ -103,7 +104,7 @@ export const TorrentActions: React.FC<TorrentActionsProps> = ({ article }) => {
         >
           {t('articleReader.noAttachment')}
         </Button>
-      )}
+      ) : null}
 
       {magnet && (
         <Button variant="ghost" size="sm" onClick={() => void handleCopy()} className="gap-1">

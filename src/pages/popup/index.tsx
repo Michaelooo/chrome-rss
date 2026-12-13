@@ -16,7 +16,11 @@ import {
 import type { Article } from '@/types';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
-import { collectTorrents, downloadTorrent } from '@/lib/chrome/torrent';
+import { collectTorrents, downloadTorrent, sanitizeTorrentFilename } from '@/lib/chrome/torrent';
+import {
+  subscribeRefreshProgress,
+  type RefreshProgressEvent,
+} from '@/lib/events/broadcast';
 import '@/lib/i18n';
 import '@/index.css';
 
@@ -30,6 +34,38 @@ const Popup: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [translatedTitles, setTranslatedTitles] = useState<Record<string, string>>({});
   const [downloadsEnabled, setDownloadsEnabled] = useState(false);
+  const [downloadState, setDownloadState] = useState<Record<string, 'done' | 'error'>>({});
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [toolbarFeedback, setToolbarFeedback] = useState<'done' | null>(null);
+  const [refreshProgress, setRefreshProgress] = useState<RefreshProgressEvent | null>(null);
+
+  useEffect(
+    () =>
+      subscribeRefreshProgress(event => {
+        setRefreshProgress(event);
+        if (event.done) setRefreshing(false);
+      }),
+    []
+  );
+
+  // 重新打开弹窗时，向后台取当前刷新进度，避免进度只存在于上一次弹窗会话
+  useEffect(() => {
+    let cancelled = false;
+    chrome.runtime?.sendMessage?.(
+      { type: 'GET_REFRESH_PROGRESS' },
+      (response?: { success?: boolean; progress?: RefreshProgressEvent | null }) => {
+        if (cancelled || chrome.runtime.lastError) return;
+        const progress = response?.progress;
+        if (progress && !progress.done && progress.total > 0) {
+          setRefreshProgress(progress);
+          setRefreshing(true);
+        }
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadData = async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -98,6 +134,7 @@ const Popup: React.FC = () => {
   const handleRefreshAll = () => {
     if (refreshing) return;
     setRefreshing(true);
+    setRefreshProgress(null);
     chrome.runtime.sendMessage({ type: 'UPDATE_ALL_FEEDS', force: true }, async () => {
       setRefreshing(false);
       if (chrome.runtime.lastError) {
@@ -107,6 +144,11 @@ const Popup: React.FC = () => {
       await updateUnreadBadge();
     });
   };
+
+  const refreshLabel =
+    refreshing && refreshProgress && refreshProgress.total > 0
+      ? `(${refreshProgress.completed}/${refreshProgress.total})`
+      : t('popup.refresh');
 
   const handleOpenInReader = async (article: Article) => {
     handleOpenMain(article.id);
@@ -132,6 +174,76 @@ const Popup: React.FC = () => {
     await loadData();
   };
 
+  /** 下载附件并把该文章从弹窗未读列表移除 */
+  const handleDownloadEnclosure = async (
+    article: Article,
+    url: string,
+    label?: string
+  ) => {
+    try {
+      downloadTorrent(url, label || article.title);
+      setDownloadState(prev => ({ ...prev, [article.id]: 'done' }));
+      setToolbarFeedback('done');
+      window.setTimeout(() => {
+        setDownloadState(prev => {
+          const next = { ...prev };
+          delete next[article.id];
+          return next;
+        });
+        setToolbarFeedback(null);
+      }, 2000);
+
+      await markArticleAsRead(article.id);
+      await updateUnreadBadge();
+      setRecentUnread(prev => prev.filter(item => item.id !== article.id));
+      setUnreadCount(prev => Math.max(0, prev - 1));
+    } catch (error) {
+      console.error('下载附件失败:', error);
+      setDownloadState(prev => ({ ...prev, [article.id]: 'error' }));
+      window.setTimeout(() => {
+        setDownloadState(prev => {
+          const next = { ...prev };
+          delete next[article.id];
+          return next;
+        });
+      }, 3000);
+    }
+  };
+
+  /** 条目右侧的下载图标：单个直接下载，多个展开选择 */
+  const handleArticleDownloadClick = (
+    event: React.MouseEvent,
+    article: Article,
+    torrents: ReturnType<typeof collectTorrents>
+  ) => {
+    event.stopPropagation();
+    if (torrents.length === 0) return;
+    if (torrents.length === 1) {
+      void handleDownloadEnclosure(article, torrents[0].url, torrents[0].title);
+      return;
+    }
+    setOpenMenuId(prev => (prev === article.id ? null : article.id));
+  };
+
+  /** 工具栏「下载全部」：当前列表中有附件的文章全部下载 */
+  const handleDownloadAll = async () => {
+    const withTorrents = recentUnread
+      .map(article => ({ article, torrents: collectTorrents(article) }))
+      .filter(entry => entry.torrents.length > 0);
+
+    if (withTorrents.length === 0) return;
+
+    for (const { article, torrents } of withTorrents) {
+      for (const enclosure of torrents) {
+        await handleDownloadEnclosure(article, enclosure.url, enclosure.title);
+      }
+    }
+    await loadData();
+  };
+
+  const hasAnyTorrent =
+    downloadsEnabled && recentUnread.some(article => collectTorrents(article).length > 0);
+
   return (
     <div className="flex h-full w-full flex-col gap-3 bg-surface-paper p-3.5 text-ink-primary">
       {/* Masthead */}
@@ -154,7 +266,7 @@ const Popup: React.FC = () => {
       </div>
 
       {/* Action Bar */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className={cn('grid gap-2', downloadsEnabled ? 'grid-cols-4' : 'grid-cols-3')}>
         <Button
           variant="default"
           size="sm"
@@ -173,18 +285,33 @@ const Popup: React.FC = () => {
           disabled={refreshing}
         >
           <RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
-          {t('popup.refresh')}
+          {refreshLabel}
         </Button>
 
         <Button
           variant="outline"
           size="sm"
-          className="justify-center gap-1.5"
+          className="justify-center gap-1.5 px-2 whitespace-nowrap"
           onClick={handleOpenOptions}
         >
           <Settings className="h-3.5 w-3.5" />
           {t('popup.settings')}
         </Button>
+
+        {downloadsEnabled && (
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              'justify-center gap-1.5 px-2 whitespace-nowrap',
+              toolbarFeedback === 'done' && 'text-green-600'
+            )}
+            onClick={() => void handleDownloadAll()}
+          >
+            <Download className="h-3.5 w-3.5" />
+            {hasAnyTorrent ? t('popup.downloadAll') : t('articleReader.noAttachment')}
+          </Button>
+        )}
       </div>
 
       {/* Recent Unread Stream */}
@@ -208,6 +335,8 @@ const Popup: React.FC = () => {
             <div className="space-y-1">
               {recentUnread.map(article => {
                 const feed = feedMeta[article.feedId];
+                const torrents = downloadsEnabled ? collectTorrents(article) : [];
+                const state = downloadState[article.id];
                 return (
                   <div
                     key={article.id}
@@ -220,7 +349,7 @@ const Popup: React.FC = () => {
                         void handleOpenInReader(article);
                       }
                     }}
-                    className="group w-full rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer hover:bg-surface-hover"
+                    className="group relative w-full rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer hover:bg-surface-hover"
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
                       <div className="min-w-0 flex items-center gap-1.5">
@@ -237,21 +366,6 @@ const Popup: React.FC = () => {
                         {formatRelativeTime(article.pubDate)}
                       </span>
                       <div className="hidden group-hover:flex items-center gap-1 flex-shrink-0">
-                        {downloadsEnabled &&
-                          collectTorrents(article).length > 0 && (
-                            <button
-                              type="button"
-                              title={t('articleReader.downloadAttachment')}
-                              onClick={e => {
-                                e.stopPropagation();
-                                const torrent = collectTorrents(article)[0];
-                                if (torrent) downloadTorrent(torrent.url, torrent.title || article.title);
-                              }}
-                              className="rounded p-0.5 text-ink-muted hover:bg-surface-elevated hover:text-editorial-accent"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </button>
-                          )}
                         <button
                           type="button"
                           title={t('popup.markRead')}
@@ -270,11 +384,63 @@ const Popup: React.FC = () => {
                             <ExternalLink className="h-3.5 w-3.5" />
                           </button>
                         )}
+                        {torrents.length > 0 && (
+                          <button
+                            type="button"
+                            title={
+                              state === 'done'
+                                ? t('articleReader.downloaded')
+                                : state === 'error'
+                                  ? t('articleReader.downloadFailed')
+                                  : t('articleReader.downloadAttachment')
+                            }
+                            onClick={event => handleArticleDownloadClick(event, article, torrents)}
+                            className={cn(
+                              'rounded p-0.5 transition-colors',
+                              state === 'done'
+                                ? 'text-green-600'
+                                : state === 'error'
+                                  ? 'text-red-600'
+                                  : 'text-ink-muted hover:bg-surface-elevated hover:text-editorial-accent'
+                            )}
+                          >
+                            {state === 'done' ? (
+                              <Check className="h-3.5 w-3.5" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
                     <p className="mt-1 line-clamp-2 text-[13px] font-medium leading-snug text-ink-primary">
                       {translatedTitles[article.id] || article.title || 'Untitled'}
                     </p>
+                    {openMenuId === article.id && torrents.length > 1 && (
+                      <div className="absolute right-1 top-9 z-10 min-w-[200px] rounded-md border border-hairline bg-surface-elevated p-1 shadow-lg">
+                        {torrents.map(enclosure => (
+                          <button
+                            key={enclosure.url}
+                            type="button"
+                            onClick={event => {
+                              event.stopPropagation();
+                              setOpenMenuId(null);
+                              void handleDownloadEnclosure(
+                                article,
+                                enclosure.url,
+                                enclosure.title
+                              );
+                            }}
+                            className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-hover"
+                          >
+                            <Download className="mt-0.5 h-3 w-3 flex-shrink-0 text-ink-muted" />
+                            <span className="flex-1 break-all">
+                              {enclosure.title || sanitizeTorrentFilename(article.title)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}

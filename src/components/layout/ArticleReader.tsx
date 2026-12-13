@@ -10,6 +10,8 @@ import {
   Minimize2,
   Mail,
   MailOpen,
+  Download,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   BookOpen,
@@ -37,7 +39,7 @@ import {
 import { updateUnreadBadge } from '@/lib/chrome/badge';
 import { enableImageReferer } from '@/lib/chrome/image-referer';
 import { fetchFullContent } from '@/lib/fetcher/full-content-fetcher';
-import { cn, estimateReadingMinutes, formatRelativeTime, isMostlyCjk } from '@/lib/utils';
+import { cn, estimateReadingMinutes, isMostlyCjk } from '@/lib/utils';
 import { emitArticleUpdated, subscribeArticleUpdated } from '@/lib/events/articles';
 import { translateArticleWithGoogle } from '@/lib/translation';
 import {
@@ -52,7 +54,7 @@ import { dispatchAppCommand, subscribeAppCommand } from '@/lib/keyboard';
 import { ReaderAppearancePopover, resolveFontFamilyClass } from './ReaderAppearancePopover';
 import { ArticleToc, type TocHeading } from './ArticleToc';
 import { ImageLightbox, type LightboxImage } from './ImageLightbox';
-import { TorrentActions } from '@/components/feed/TorrentActions';
+import { collectTorrents, downloadTorrent } from '@/lib/chrome/torrent';
 
 const FONT_SIZE_CLASS: Record<Settings['fontSize'], string> = {
   small: 'text-[14.5px]',
@@ -897,9 +899,11 @@ export const ArticleReader: React.FC = () => {
   const widthClass = CONTENT_WIDTH_CLASS[settings?.contentWidth ?? 'standard'];
   const fontSizeClass = FONT_SIZE_CLASS[settings?.fontSize ?? 'medium'];
   const isZen = Boolean(uiState.zenMode);
+  const articleTorrents = collectTorrents(article);
+  const articleDateLabel = new Date(article.pubDate).toLocaleDateString();
 
   const toolbarControls = (
-        <div className="flex items-center gap-1 flex-shrink-0">
+        <div className="flex flex-wrap items-center justify-center gap-1">
           {/* Translation Controls */}
           {!settings?.enableTranslation ? (
             <button
@@ -911,6 +915,7 @@ export const ArticleReader: React.FC = () => {
               className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
             >
               <Languages className="h-3.5 w-3.5" />
+              <span>{t('articleReader.translate')}</span>
             </button>
           ) : !bodyTranslation ? (
             <button
@@ -921,7 +926,7 @@ export const ArticleReader: React.FC = () => {
               className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-45"
             >
               <Languages className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">
+              <span>
                 {isTranslating ? t('articleReader.translating') : t('articleReader.translate')}
               </span>
             </button>
@@ -975,7 +980,7 @@ export const ArticleReader: React.FC = () => {
               )}
             >
               <FileText className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">
+              <span>
                 {isFetchingFullContent
                   ? t('articleReader.fetchingFullContent')
                   : article.fullContent
@@ -1000,6 +1005,7 @@ export const ArticleReader: React.FC = () => {
               )}
             >
               <Sparkles className={cn('h-3.5 w-3.5', isSummarizing && 'animate-pulse')} />
+              <span>{t('articleReader.aiSummary')}</span>
             </button>
           )}
 
@@ -1010,13 +1016,14 @@ export const ArticleReader: React.FC = () => {
               onClick={() => setShowToc(prev => !prev)}
               title={t('articleReader.outline')}
               className={cn(
-                'inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors',
+                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors',
                 showToc
                   ? 'bg-editorial-accent-soft text-editorial-accent'
                   : 'text-ink-muted hover:bg-surface-hover hover:text-ink-primary'
               )}
             >
               <ListTree className="h-3.5 w-3.5" />
+              <span>{t('articleReader.outline')}</span>
             </button>
           )}
 
@@ -1030,9 +1037,10 @@ export const ArticleReader: React.FC = () => {
             type="button"
             onClick={() => void handleToggleRead()}
             title={`${article.isRead ? t('articleList.markUnread') : t('articleList.markRead')} (m)`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
           >
             {article.isRead ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5 text-editorial-accent" />}
+            <span>{article.isRead ? t('articleList.markUnread') : t('articleList.markRead')}</span>
           </button>
 
           {/* Star */}
@@ -1040,7 +1048,7 @@ export const ArticleReader: React.FC = () => {
             type="button"
             onClick={() => void handleToggleStar()}
             title={`${article.isStarred ? t('articleReader.unstar') : t('articleReader.star')} (s)`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-amber-500"
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-amber-500"
           >
             <Star
               className={cn(
@@ -1048,6 +1056,7 @@ export const ArticleReader: React.FC = () => {
                 article.isStarred && 'fill-amber-500 text-amber-500'
               )}
             />
+            <span>{article.isStarred ? t('articleReader.unstar') : t('articleReader.star')}</span>
           </button>
 
           {/* Open Original */}
@@ -1056,9 +1065,26 @@ export const ArticleReader: React.FC = () => {
               type="button"
               onClick={handleOpenLink}
               title={`${t('articleReader.openInNewTab')} (o)`}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
             >
               <ExternalLink className="h-3.5 w-3.5" />
+              <span>{t('articleReader.openOriginal')}</span>
+            </button>
+          )}
+
+          {/* Download Attachment */}
+          {settings?.experimentalDownloads && articleTorrents.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const torrent = articleTorrents[0];
+                if (torrent) downloadTorrent(torrent.url, torrent.title || article.title);
+              }}
+              title={t('articleReader.downloadAttachment')}
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-editorial-accent"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{t('articleReader.downloadAttachment')}</span>
             </button>
           )}
         </div>
@@ -1145,7 +1171,33 @@ export const ArticleReader: React.FC = () => {
                   </>
                 )}
                 <span>·</span>
-                <time className="tabular-nums">{formatRelativeTime(article.pubDate)}</time>
+                <span className="inline-flex items-center gap-1">
+                  <Calendar className="h-3.5 w-3.5" />
+                  <time className="tabular-nums">{articleDateLabel}</time>
+                </span>
+                {articleDocument && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full bg-surface-rail px-2 py-0.5 text-[10px]">
+                      {t('articleReader.completeness')}：
+                      {articleDocument.completeness.level === 'high'
+                        ? t('articleReader.completenessHigh')
+                        : articleDocument.completeness.level === 'medium'
+                          ? t('articleReader.completenessMedium')
+                          : t('articleReader.completenessLow')}
+                    </span>
+                    <span className="rounded-full bg-surface-rail px-2 py-0.5 text-[10px]">
+                      {t('articleReader.contentSource')}：
+                      {articleDocument.source === 'fullContent'
+                        ? t('articleReader.sourceFullContent')
+                        : articleDocument.source === 'content'
+                          ? t('articleReader.sourceRssContent')
+                          : t('articleReader.sourceRssSummary')}
+                    </span>
+                    <span className="rounded-full bg-surface-rail px-2 py-0.5 text-[10px]">
+                      {t('articleReader.images')}：{articleDocument.completeness.imageCount}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <h1
@@ -1182,12 +1234,6 @@ export const ArticleReader: React.FC = () => {
                   {toolbarControls}
                 </div>
               </div>
-              {settings?.experimentalDownloads &&
-                ((article.enclosures?.length ?? 0) > 0 || (article.magnets?.length ?? 0) > 0) && (
-                  <div className="mt-3 flex justify-center">
-                    <TorrentActions article={article} />
-                  </div>
-                )}
             </div>
 
             {/* Subtle Notices (no noisy debug pills!) */}

@@ -64,9 +64,13 @@ interface ArticleListItem {
   enclosures?: FeedEnclosure[];
   magnets?: string[];
   seeders?: number;
+  torrents: FeedEnclosure[];
 }
 
-const metaExtractCache = new LruCache<string, { excerpt: string; thumbnailUrl?: string }>(2000);
+const metaExtractCache = new LruCache<
+  string,
+  { excerpt: string; thumbnailUrl?: string; torrents: FeedEnclosure[] }
+>(2000);
 
 function projectArticle(article: Article): ArticleListItem {
   const rawHtml = article.description || article.content || '';
@@ -76,6 +80,7 @@ function projectArticle(article: Article): ArticleListItem {
     cached = {
       excerpt: extractExcerpt(rawHtml, 160),
       thumbnailUrl: extractFirstImageUrl(rawHtml, article.link),
+      torrents: collectTorrents(article),
     };
     metaExtractCache.set(cacheKey, cached);
   }
@@ -106,6 +111,7 @@ function projectArticle(article: Article): ArticleListItem {
     enclosures: article.enclosures,
     magnets: article.magnets,
     seeders: article.seeders,
+    torrents: cached.torrents,
   };
 }
 
@@ -914,9 +920,7 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
       }
     };
 
-    const torrents = downloadsEnabled
-      ? collectTorrents(article as unknown as Article)
-      : [];
+    const torrents = downloadsEnabled ? article.torrents : [];
     const handleDownload = (e: React.MouseEvent) => {
       e.stopPropagation();
       if (torrents.length === 0) return;
@@ -966,8 +970,8 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
           <span className="tabular-nums flex-shrink-0 text-[11px] text-ink-muted group-hover:hidden">
             {formatRelativeTime(article.pubDate)}
           </span>
+          {downloadButton}
           <div className="hidden group-hover:flex items-center gap-0.5 flex-shrink-0">
-            {downloadButton}
             <button
               type="button"
               onClick={handleStar}
@@ -1177,46 +1181,50 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
                 ))}
               </div>
 
-              <div
-                className={cn(
-                  'flex items-center gap-0.5 flex-shrink-0 transition-opacity',
-                  article.isStarred ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                )}
-              >
+              <div className="flex items-center gap-0.5 flex-shrink-0">
                 {downloadButton}
-                <button
-                  type="button"
-                  onClick={handleStar}
-                  className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-amber-500"
-                >
-                  <Star
-                    className={cn(
-                      'h-3.5 w-3.5',
-                      article.isStarred && 'fill-amber-500 text-amber-500'
-                    )}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRead}
-                  title={article.isRead ? markUnreadLabel : markReadLabel}
-                  className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary"
-                >
-                  {article.isRead ? (
-                    <Mail className="h-3.5 w-3.5" />
-                  ) : (
-                    <MailOpen className="h-3.5 w-3.5" />
+                <div
+                  className={cn(
+                    'flex items-center gap-0.5 transition-opacity',
+                    article.isStarred || Boolean(downloadButton)
+                      ? 'opacity-100'
+                      : 'opacity-0 group-hover:opacity-100'
                   )}
-                </button>
-                {article.link && (
+                >
                   <button
                     type="button"
-                    onClick={handleOpenExternal}
+                    onClick={handleStar}
+                    className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-amber-500"
+                  >
+                    <Star
+                      className={cn(
+                        'h-3.5 w-3.5',
+                        article.isStarred && 'fill-amber-500 text-amber-500'
+                      )}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRead}
+                    title={article.isRead ? markUnreadLabel : markReadLabel}
                     className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary"
                   >
-                    <ExternalLink className="h-3.5 w-3.5" />
+                    {article.isRead ? (
+                      <Mail className="h-3.5 w-3.5" />
+                    ) : (
+                      <MailOpen className="h-3.5 w-3.5" />
+                    )}
                   </button>
-                )}
+                  {article.link && (
+                    <button
+                      type="button"
+                      onClick={handleOpenExternal}
+                      className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>

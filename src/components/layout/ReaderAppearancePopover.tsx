@@ -74,7 +74,7 @@ export const ReaderAppearancePopover: React.FC<ReaderAppearancePopoverProps> = (
           className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
         >
           <Type className="h-3.5 w-3.5" />
-          <span className="font-editorial-serif text-[13px]">Aa</span>
+          <span>{t('articleReader.appearance')}</span>
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
