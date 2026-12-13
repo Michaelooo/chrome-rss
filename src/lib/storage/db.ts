@@ -252,6 +252,23 @@ export async function getFeedsByFolder(folderId?: string): Promise<Feed[]> {
   return await db.feeds.where('folderId').equals(folderId).toArray();
 }
 
+/** 返回某文件夹及其所有子孙文件夹里的订阅源。 */
+export async function getFeedsByFolderTree(folderId: string): Promise<Feed[]> {
+  const folders = await db.folders.toArray();
+  const folderIds = new Set<string>([folderId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const folder of folders) {
+      if (folder.parentId && folderIds.has(folder.parentId) && !folderIds.has(folder.id)) {
+        folderIds.add(folder.id);
+        grew = true;
+      }
+    }
+  }
+  return db.feeds.filter(feed => !!feed.folderId && folderIds.has(feed.folderId)).toArray();
+}
+
 // Article operations
 export async function addArticles(articles: Omit<Article, 'id' | 'createdAt'>[]): Promise<void> {
   const now = Date.now();
@@ -462,7 +479,7 @@ async function resolveScopeFeedIds(scope: ArticleQueryScope): Promise<string[] |
   if (scope.feedId) return [scope.feedId];
   if (scope.feedIds) return scope.feedIds;
   if (scope.folderId) {
-    const feeds = await getFeedsByFolder(scope.folderId);
+    const feeds = await getFeedsByFolderTree(scope.folderId);
     return feeds.map(feed => feed.id);
   }
   return undefined;
@@ -819,12 +836,14 @@ export async function reconcileUnreadCountsOnce(): Promise<boolean> {
 export async function addFolder(folder: Omit<Folder, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {
   const now = Date.now();
   const id = crypto.randomUUID();
+  // 同级末尾序号：嵌套文件夹必须按父级分别统计
   const maxOrder = await db.folders
-    .filter(f => f.parentId == null || f.parentId === undefined)
+    .filter(f => (f.parentId ?? undefined) === (folder.parentId ?? undefined))
     .count();
   await db.folders.add({
     ...folder,
-    parentId: undefined,
+    // 保留调用方传入的 parentId，否则嵌套文件夹会被压平到顶层
+    parentId: folder.parentId ?? undefined,
     order: folder.order ?? maxOrder,
     isExpanded: folder.isExpanded ?? true,
     id,
@@ -842,14 +861,23 @@ export async function updateFolder(id: string, updates: Partial<Folder>): Promis
 }
 
 export async function deleteFolder(id: string): Promise<void> {
+  const folder = await db.folders.get(id);
+  const parentId = folder?.parentId;
+  // 删除父文件夹时，子文件夹和直属订阅源上提到它的父级，避免整棵子树消失
+  await db.folders.where('parentId').equals(id).modify({ parentId });
   await db.folders.delete(id);
-  // Move feeds in this folder to root
-  await db.feeds.where('folderId').equals(id).modify({ folderId: undefined });
+  await db.feeds.where('folderId').equals(id).modify({ folderId: parentId });
+}
+
+/** Returns every folder, including nested ones, ordered by order. */
+export async function getAllFolders(): Promise<Folder[]> {
+  const all = await db.folders.toArray();
+  return all.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 
 /** Returns only root folders (parentId undefined), ordered by order. */
 export async function getRootFolders(): Promise<Folder[]> {
-  const all = await db.folders.toArray();
+  const all = await getAllFolders();
   return all
     .filter(f => f.parentId == null || f.parentId === undefined)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));

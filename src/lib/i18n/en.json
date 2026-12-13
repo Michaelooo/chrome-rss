@@ -80,6 +80,7 @@
     "filterRules": "Filter Rules",
     "addFeed": "Add new feed",
     "addFolder": "Add folder",
+    "addSubfolder": "New subfolder",
     "myUnread": "Unread",
     "myStarred": "Starred",
     "uncategorized": "Uncategorized",
@@ -242,7 +243,9 @@
     "save": "Save",
     "saveFailed": "Failed to save, please try again later",
     "fullContentFetchLabel": "Auto-fetch full article content",
-    "fullContentFetchDesc": "When opened, automatically fetch the full content from the original webpage (useful for feeds that only provide a summary)."
+    "fullContentFetchDesc": "When opened, automatically fetch the full content from the original webpage (useful for feeds that only provide a summary).",
+    "folderLabel": "Move to folder",
+    "folderNone": "None (top level)"
   },
   "addFolder": {
     "title": "New folder",
@@ -252,7 +255,10 @@
     "nameRequired": "Please enter a folder name",
     "createFailed": "Failed to create folder, please try again",
     "create": "Create",
-    "creating": "Creating..."
+    "creating": "Creating...",
+    "parentLabel": "Parent folder (optional)",
+    "parentNone": "None (top level)",
+    "parentHint": "The new folder becomes a child of the one you pick."
   },
   "renameFolder": {
     "title": "Rename folder",
@@ -262,7 +268,11 @@
     "nameRequired": "Please enter a folder name",
     "renameFailed": "Failed to rename, please try again",
     "saving": "Saving...",
-    "save": "Save"
+    "save": "Save",
+    "parentLabel": "Parent folder",
+    "parentNone": "None (top level)",
+    "parentHint": "Changing the parent moves this folder. It cannot move under itself or its own descendants.",
+    "parentCycle": "Cannot move a folder under itself or its own descendants"
   },
   "importExport": {
     "title": "Import / Export Feeds",

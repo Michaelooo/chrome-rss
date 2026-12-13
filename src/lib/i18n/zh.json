@@ -80,6 +80,7 @@
     "filterRules": "过滤规则",
     "addFeed": "添加新订阅源",
     "addFolder": "新增文件夹",
+    "addSubfolder": "新建子文件夹",
     "myUnread": "我的未读",
     "myStarred": "我的收藏",
     "uncategorized": "未分类",
@@ -242,7 +243,9 @@
     "save": "保存",
     "saveFailed": "保存失败，请稍后重试",
     "fullContentFetchLabel": "自动获取文章全文",
-    "fullContentFetchDesc": "打开文章时，自动从原始网页获取完整内容（适合只提供摘要的订阅源）。"
+    "fullContentFetchDesc": "打开文章时，自动从原始网页获取完整内容（适合只提供摘要的订阅源）。",
+    "folderLabel": "移动到文件夹",
+    "folderNone": "无（放在最外层）"
   },
   "addFolder": {
     "title": "新建文件夹",
@@ -252,7 +255,10 @@
     "nameRequired": "请输入文件夹名称",
     "createFailed": "创建文件夹失败，请重试",
     "create": "创建",
-    "creating": "创建中..."
+    "creating": "创建中...",
+    "parentLabel": "上级文件夹（可选）",
+    "parentNone": "无（放在最外层）",
+    "parentHint": "选择后，新文件夹会成为它的子文件夹。"
   },
   "renameFolder": {
     "title": "重命名文件夹",
@@ -262,7 +268,11 @@
     "nameRequired": "请输入文件夹名称",
     "renameFailed": "重命名失败，请重试",
     "saving": "保存中...",
-    "save": "保存"
+    "save": "保存",
+    "parentLabel": "上级文件夹",
+    "parentNone": "无（放在最外层）",
+    "parentHint": "改变上级即可移动该文件夹；不能移动到自身或其子孙之下。",
+    "parentCycle": "不能移动到自身或自己的子文件夹下面"
   },
   "importExport": {
     "title": "导入 / 导出订阅源",

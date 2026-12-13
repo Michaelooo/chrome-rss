@@ -29,7 +29,6 @@ import type { Feed, Folder as FolderType } from '@/types';
 import {
   updateFeedSortOrders,
   deleteFeed,
-  reorderFolders,
   getStarredCount,
   getTodayCount,
   markScopeArticlesReadStatus,
@@ -42,6 +41,11 @@ import { AddFeedDialog } from '@/components/feed/AddFeedDialog';
 import { FolderRenameDialog } from '@/components/feed/FolderRenameDialog';
 import { EditFeedDialog } from '@/components/feed/EditFeedDialog';
 import { FilterList } from '@/components/filter/FilterList';
+import {
+  buildFolderTree,
+  collectDescendantFolderIds,
+  type FolderTreeNode,
+} from '@/lib/utils/folder-tree';
 
 type DragPayload = { type: 'feed'; id: string } | { type: 'folder'; id: string };
 
@@ -94,6 +98,7 @@ export const Sidebar: React.FC = () => {
   const [starredCount, setStarredCount] = useState<number>(0);
   const [todayCount, setTodayCount] = useState<number>(0);
   const [showAddFolder, setShowAddFolder] = useState(false);
+  const [addSubfolderParent, setAddSubfolderParent] = useState<string | undefined>(undefined);
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [renameFolder, setRenameFolder] = useState<FolderType | null>(null);
   const [editingFeed, setEditingFeed] = useState<Feed | null>(null);
@@ -112,6 +117,13 @@ export const Sidebar: React.FC = () => {
         .sort((a, b) => (a.sortOrder ?? a.createdAt) - (b.sortOrder ?? b.createdAt)),
     [feeds]
   );
+  const feedUnreadById = useMemo(
+    () => new Map(feeds.map(feed => [feed.id, feed.unreadCount || 0])),
+    [feeds]
+  );
+
+  // 侧栏按 parentId 组织成树，支持多层嵌套。
+  const folderTree = useMemo(() => buildFolderTree(orderedFolders), [orderedFolders]);
 
   const feedsByFolderId = useMemo(() => {
     const map = new Map<string, Feed[]>();
@@ -127,6 +139,19 @@ export const Sidebar: React.FC = () => {
     }
     return map;
   }, [feeds]);
+
+  // 每个文件夹包含的全部订阅源（含子文件夹）；文件夹角标和批量操作都用它。
+  const folderFeedIds = useMemo(() => {
+    const result = new Map<string, string[]>();
+    const visit = (node: FolderTreeNode): string[] => {
+      const ids = (orderedFeedsByFolder.get(node.folder.id) ?? []).map(feed => feed.id);
+      for (const child of node.children) ids.push(...visit(child));
+      result.set(node.folder.id, ids);
+      return ids;
+    };
+    for (const node of folderTree) visit(node);
+    return result;
+  }, [folderTree, orderedFeedsByFolder]);
 
   useEffect(() => {
     setOrderedFolders(folders);
@@ -397,22 +422,18 @@ export const Sidebar: React.FC = () => {
         await moveFeedToFolder(payload.id, undefined);
       }
     } else if (payload.type === 'folder' && target.type === 'folder' && target.id) {
-      const srcIdx = orderedFolders.findIndex(f => f.id === payload!.id);
-      const tgtIdx = orderedFolders.findIndex(f => f.id === target.id);
-      if (srcIdx === -1 || tgtIdx === -1) return;
-      const next = [...orderedFolders];
-      const [moved] = next.splice(srcIdx, 1);
-      next.splice(tgtIdx, 0, moved);
-      setOrderedFolders(next);
-      await reorderFolders(next.map(f => f.id));
+      // 拖到另一个文件夹上 = 成为它的子文件夹；禁止拖进自身或自己的子孙下
+      const descendants = collectDescendantFolderIds(orderedFolders, payload.id);
+      if (descendants.has(target.id)) {
+        setDragging(null);
+        return;
+      }
+      await updateFolder(payload.id, { parentId: target.id });
+      await loadFolders();
     } else if (payload.type === 'folder' && target.type === 'root') {
-      const srcIdx = orderedFolders.findIndex(f => f.id === payload!.id);
-      if (srcIdx === -1) return;
-      const next = [...orderedFolders];
-      const [moved] = next.splice(srcIdx, 1);
-      next.push(moved);
-      setOrderedFolders(next);
-      await reorderFolders(next.map(f => f.id));
+      // 拖到根区域 = 移出父级，回到最外层
+      await updateFolder(payload.id, { parentId: undefined });
+      await loadFolders();
     }
 
     setDragging(null);
@@ -517,17 +538,32 @@ export const Sidebar: React.FC = () => {
     );
   };
 
-  const renderFolder = (folder: FolderType) => {
+  const renderFolder = (node: FolderTreeNode, depth = 0) => {
+    const { folder } = node;
     const folderFeeds = orderedFeedsByFolder.get(folder.id) ?? [];
-    const folderUnread = folderFeeds.reduce((sum, f) => sum + (f.unreadCount || 0), 0);
+    const folderUnread = (folderFeedIds.get(folder.id) ?? []).reduce(
+      (sum, feedId) => sum + (feedUnreadById.get(feedId) || 0),
+      0
+    );
     const isExpanded = folder.isExpanded ?? true;
     const isSelected = uiState.selectedFolderId === folder.id && !uiState.specialView;
     const isDropTarget = dropTarget?.type === 'folder' && dropTarget.id === folder.id;
+    const indentStyle = depth > 0
+      ? { marginLeft: `${depth * 14}px`, width: `calc(100% - ${depth * 14}px)` }
+      : undefined;
 
     return (
-      <div key={folder.id} className="w-full max-w-full overflow-hidden">
+      <div key={folder.id} style={indentStyle} className="w-full max-w-full overflow-hidden">
         <ContextMenu
           items={[
+            {
+              label: t('sidebar.addSubfolder'),
+              icon: <FolderPlus className="w-3.5 h-3.5" />,
+              onClick: () => {
+                setAddSubfolderParent(folder.id);
+                setShowAddFolder(true);
+              },
+            },
             {
               label: t('sidebar.refreshFolder'),
               icon: <RefreshCw className="w-3.5 h-3.5" />,
@@ -592,6 +628,7 @@ export const Sidebar: React.FC = () => {
         </ContextMenu>
         {isExpanded && (
           <div className="mt-0.5 space-y-0.5">
+            {node.children.map(child => renderFolder(child, depth + 1))}
             {folderFeeds.map(feed => renderFeedItem(feed, true))}
           </div>
         )}
@@ -635,7 +672,10 @@ export const Sidebar: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setShowAddFolder(true)}
+            onClick={() => {
+              setAddSubfolderParent(undefined);
+              setShowAddFolder(true);
+            }}
             className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
             title={t('sidebar.addFolder')}
           >
@@ -677,7 +717,7 @@ export const Sidebar: React.FC = () => {
           </nav>
 
           <div className="border-t border-hairline pt-3 space-y-1">
-            {orderedFolders.map(folder => renderFolder(folder))}
+            {folderTree.map(node => renderFolder(node))}
 
             {dragging && (
               <div
@@ -708,7 +748,15 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      <AddFolderDialog open={showAddFolder} onOpenChange={setShowAddFolder} onFolderAdded={loadFolders} />
+      <AddFolderDialog
+        open={showAddFolder}
+        onOpenChange={open => {
+          setShowAddFolder(open);
+          if (!open) setAddSubfolderParent(undefined);
+        }}
+        onFolderAdded={loadFolders}
+        defaultParentId={addSubfolderParent}
+      />
       <AddFeedDialog open={showAddFeed} onOpenChange={setShowAddFeed} onFeedAdded={loadFeeds} />
       <FolderRenameDialog
         open={!!renameFolder}

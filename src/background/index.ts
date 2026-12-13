@@ -1,5 +1,5 @@
 // Background service worker for Chrome extension
-import { db, getAllFeeds, getFeedsByFolder, getSettings, addDigest, enforceRetentionPolicy } from '../lib/storage/db';
+import { db, getAllFeeds, getFeedsByFolderTree, getSettings, addDigest, enforceRetentionPolicy } from '../lib/storage/db';
 import { feedFetcher } from '../lib/fetcher/feed-fetcher';
 import { updateUnreadBadge } from '../lib/chrome/badge';
 import { broadcastRefreshProgress } from '../lib/events/broadcast';
@@ -348,7 +348,7 @@ async function updateSingleFeed(feedId: string) {
 }
 
 async function updateFolderFeeds(folderId: string) {
-  const feeds = await getFeedsByFolder(folderId);
+  const feeds = await getFeedsByFolderTree(folderId);
   const result = await refreshFeedBatch(feeds, true);
   await updateUnreadBadge();
   await chrome.runtime.sendMessage({ type: 'FEEDS_UPDATED' }).catch(() => {});

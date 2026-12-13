@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -8,6 +8,7 @@ import { feedFetcher } from '@/lib/fetcher/feed-fetcher';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
 import { useAppStore } from '@/store';
 import { cn } from '@/lib/utils';
+import { buildFolderTree, folderPath } from '@/lib/utils/folder-tree';
 
 interface AddFeedDialogProps {
   open: boolean;
@@ -26,6 +27,18 @@ export const AddFeedDialog: React.FC<AddFeedDialogProps> = ({
   const [folderId, setFolderId] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const folderOptions = useMemo(() => {
+    const options: { id: string; label: string }[] = [];
+    const walk = (nodes: ReturnType<typeof buildFolderTree>) => {
+      for (const node of nodes) {
+        options.push({ id: node.folder.id, label: folderPath(folders, node.folder.id) });
+        walk(node.children);
+      }
+    };
+    walk(buildFolderTree(folders));
+    return options;
+  }, [folders]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,9 +117,9 @@ export const AddFeedDialog: React.FC<AddFeedDialogProps> = ({
                 )}
               >
                 <option value="">{t('sidebar.uncategorized')}</option>
-                {folders.map((folder) => (
-                  <option key={folder.id} value={folder.id}>
-                    {folder.name}
+                {folderOptions.map(option => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
                   </option>
                 ))}
               </select>
