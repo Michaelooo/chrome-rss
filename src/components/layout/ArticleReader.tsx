@@ -897,65 +897,7 @@ export const ArticleReader: React.FC = () => {
   const fontSizeClass = FONT_SIZE_CLASS[settings?.fontSize ?? 'medium'];
   const isZen = Boolean(uiState.zenMode);
 
-  return (
-    <div className="h-full flex flex-col bg-surface-paper relative">
-      {/* 2px Compositor Reading Progress Bar */}
-      <div className="h-[2px] w-full flex-shrink-0 bg-transparent overflow-hidden">
-        <div
-          ref={progressBarRef}
-          aria-hidden="true"
-          className="reader-progress-bar h-full w-full bg-editorial-accent"
-          style={{ transform: 'scaleX(0)' }}
-        />
-      </div>
-
-      {/* Slim 44px Sticky Utility Bar */}
-      <header className="h-11 flex-shrink-0 border-b border-hairline bg-surface-paper/95 backdrop-blur-sm px-4 flex items-center justify-between gap-2">
-        <div className="min-w-0 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setUIState({ zenMode: !isZen })}
-            title={isZen ? t('toolbar.exitZenMode') : t('toolbar.zenMode')}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
-          >
-            {isZen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
-
-          {isZen && (
-            <div className="flex items-center gap-0.5 mr-1">
-              <button
-                type="button"
-                onClick={() => dispatchAppCommand('prev-article')}
-                title={t('shortcuts.prevArticle')}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => dispatchAppCommand('next-article')}
-                title={t('shortcuts.nextArticle')}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-
-          {currentFeed && (
-            <div className="min-w-0 flex items-center gap-1.5 text-xs text-ink-secondary">
-              {settings?.showFeedIcons !== false && (
-                <FeedIcon favicon={currentFeed.favicon} title={currentFeed.title} size="xs" />
-              )}
-              <span className="truncate max-w-[180px] font-medium">{currentFeed.title}</span>
-              <span className="text-ink-muted">·</span>
-              <span className="tabular-nums flex-shrink-0 text-ink-muted">
-                {t('articleReader.readingTime', { minutes: readingMinutes })}
-              </span>
-            </div>
-          )}
-        </div>
-
+  const toolbarControls = (
         <div className="flex items-center gap-1 flex-shrink-0">
           {/* Translation Controls */}
           {!settings?.enableTranslation ? (
@@ -1119,6 +1061,68 @@ export const ArticleReader: React.FC = () => {
             </button>
           )}
         </div>
+  );
+
+  return (
+    <div className="h-full flex flex-col bg-surface-paper relative">
+      {/* 2px Compositor Reading Progress Bar */}
+      <div className="h-[2px] w-full flex-shrink-0 bg-transparent overflow-hidden">
+        <div
+          ref={progressBarRef}
+          aria-hidden="true"
+          className="reader-progress-bar h-full w-full bg-editorial-accent"
+          style={{ transform: 'scaleX(0)' }}
+        />
+      </div>
+
+      {/* Slim 44px Sticky Utility Bar */}
+      <header className="h-11 flex-shrink-0 border-b border-hairline bg-surface-paper/95 backdrop-blur-sm px-4 flex items-center justify-between gap-2">
+        <div className="min-w-0 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setUIState({ zenMode: !isZen })}
+            title={isZen ? t('toolbar.exitZenMode') : t('toolbar.zenMode')}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
+          >
+            {isZen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+
+          {isZen && (
+            <div className="flex items-center gap-0.5 mr-1">
+              <button
+                type="button"
+                onClick={() => dispatchAppCommand('prev-article')}
+                title={t('shortcuts.prevArticle')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => dispatchAppCommand('next-article')}
+                title={t('shortcuts.nextArticle')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {currentFeed && (
+            <div className="min-w-0 flex items-center gap-1.5 text-xs text-ink-secondary">
+              {settings?.showFeedIcons !== false && (
+                <FeedIcon favicon={currentFeed.favicon} title={currentFeed.title} size="xs" />
+              )}
+              <span className="truncate max-w-[180px] font-medium">{currentFeed.title}</span>
+              <span className="text-ink-muted">·</span>
+              <span className="tabular-nums flex-shrink-0 text-ink-muted">
+                {t('articleReader.readingTime', { minutes: readingMinutes })}
+              </span>
+            </div>
+          )}
+        </div>
+
+
       </header>
 
       {/* Main Reader Area + Optional TOC Drawer */}
@@ -1141,19 +1145,6 @@ export const ArticleReader: React.FC = () => {
                 )}
                 <span>·</span>
                 <time className="tabular-nums">{formatRelativeTime(article.pubDate)}</time>
-                {article.link && (
-                  <>
-                    <span>·</span>
-                    <a
-                      href={article.link}
-                      target={openLinksInNewTab ? '_blank' : undefined}
-                      rel={openLinksInNewTab ? 'noopener noreferrer' : undefined}
-                      className="article-link"
-                    >
-                      {t('articleReader.viewOriginal')}
-                    </a>
-                  </>
-                )}
               </div>
 
               <h1
@@ -1184,6 +1175,12 @@ export const ArticleReader: React.FC = () => {
                   ))}
                 </div>
               )}
+
+              <div className="mt-5 flex justify-center">
+                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-hairline bg-surface-rail/50 p-1">
+                  {toolbarControls}
+                </div>
+              </div>
             </div>
 
             {/* Subtle Notices (no noisy debug pills!) */}
@@ -1202,24 +1199,6 @@ export const ArticleReader: React.FC = () => {
             {fullContentError && (
               <div className="mb-5 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
                 {t('articleReader.fullContentError')}: {fullContentError}
-              </div>
-            )}
-
-            {articleDocument?.completeness.level === 'low' && !article.fullContent && article.link && (
-              <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-hairline bg-surface-rail/80 px-4 py-2.5 text-xs text-ink-secondary">
-                <span>{t('articleReader.incompleteNotice')}</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleFetchFullContent(false)}
-                  disabled={isFetchingFullContent}
-                  className="h-7 gap-1.5"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  {isFetchingFullContent
-                    ? t('articleReader.fetchingFullContent')
-                    : t('articleReader.fetchFullContent')}
-                </Button>
               </div>
             )}
 
