@@ -17,11 +17,11 @@ import '@/index.css';
 type SettingsSection = 'general' | 'feeds-storage' | 'reading' | 'translation' | 'ai-services';
 
 const SETTINGS_SECTIONS = [
-  { id: 'general' as const, label: '通用', description: '语言、主题与通知', icon: SettingsIcon },
-  { id: 'feeds-storage' as const, label: '订阅与存储', description: '更新、全文与文章保留', icon: Rss },
-  { id: 'reading' as const, label: '阅读体验', description: '阅读行为与显示样式', icon: BookOpen },
-  { id: 'translation' as const, label: '翻译与洞察', description: '翻译、重点与质量提示', icon: Languages },
-  { id: 'ai-services' as const, label: 'AI 服务', description: '模型、备用服务与评测', icon: Sparkles },
+  { id: 'general' as const, labelKey: 'settings.navGeneral', descriptionKey: 'settings.navGeneralDesc', icon: SettingsIcon },
+  { id: 'feeds-storage' as const, labelKey: 'settings.navFeedsStorage', descriptionKey: 'settings.navFeedsStorageDesc', icon: Rss },
+  { id: 'reading' as const, labelKey: 'settings.navReading', descriptionKey: 'settings.navReadingDesc', icon: BookOpen },
+  { id: 'translation' as const, labelKey: 'settings.navTranslation', descriptionKey: 'settings.navTranslationDesc', icon: Languages },
+  { id: 'ai-services' as const, labelKey: 'settings.navAiServices', descriptionKey: 'settings.navAiServicesDesc', icon: Sparkles },
 ];
 
 const HASH_TO_SECTION: Record<string, SettingsSection> = {
@@ -275,7 +275,7 @@ const Options: React.FC = () => {
                 className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${activeSection === section.id ? 'bg-editorial-accent text-editorial-accent-ink' : 'bg-surface-elevated text-ink-secondary'}`}
               >
                 <Icon className="h-4 w-4" />
-                {section.label}
+                {t(section.labelKey)}
               </button>
             );
           })}
@@ -294,8 +294,8 @@ const Options: React.FC = () => {
                 >
                   <Icon className="mt-0.5 h-5 w-5 shrink-0" />
                   <span>
-                    <span className="block text-sm font-medium">{section.label}</span>
-                    <span className="mt-0.5 block text-xs text-ink-muted">{section.description}</span>
+                    <span className="block text-sm font-medium">{t(section.labelKey)}</span>
+                    <span className="mt-0.5 block text-xs text-ink-muted">{t(section.descriptionKey)}</span>
                   </span>
                 </button>
               );
@@ -305,8 +305,8 @@ const Options: React.FC = () => {
           <div className="min-w-0">
             <div className="rounded-2xl border border-hairline bg-surface-elevated p-5 shadow-sm sm:p-6">
               <div className="mb-6 border-b border-hairline pb-4">
-                <h2 className="font-editorial-serif text-xl font-semibold text-ink-primary">{currentSection.label}</h2>
-                <p className="mt-1 text-sm text-ink-muted">{currentSection.description}</p>
+                <h2 className="font-editorial-serif text-xl font-semibold text-ink-primary">{t(currentSection.labelKey)}</h2>
+                <p className="mt-1 text-sm text-ink-muted">{t(currentSection.descriptionKey)}</p>
               </div>
               <div className="space-y-6">
           {activeSection === 'general' && (
