@@ -208,10 +208,10 @@ export const ArticleList: React.FC = () => {
       setItems(projected);
       setHasMore(result.hasMore);
 
-      const selectedId = useAppStore.getState().uiState.selectedArticleId;
-      if (selectedId && !projected.some(item => item.id === selectedId) && !result.hasMore) {
-        setUIState({ selectedArticleId: undefined });
-      }
+      // 不在这里清空 selectedArticleId。
+      // 在「未读」模式下点开文章会立刻把它标为已读并从列表中移除，
+      // 若此时清空选择，右侧阅读器会一闪而过；阅读器应继续显示已选文章，
+      // 只有用户主动切换视图/筛选时才清空。
     } catch (error) {
       console.error('Failed to load articles:', error);
     } finally {
@@ -476,17 +476,13 @@ export const ArticleList: React.FC = () => {
           return next;
         });
 
-        if (newIsRead && uiState.filterBy === 'unread' && uiState.selectedArticleId === item.id) {
-          setUIState({ selectedArticleId: undefined });
-        }
-
         emitArticleUpdated(item.id, updates, { isRead: item.isRead });
         await updateUnreadBadge();
       } catch (error) {
         console.error('Failed to toggle read status:', error);
       }
     },
-    [uiState.filterBy, uiState.selectedArticleId, setUIState, updateFeedLocal]
+    [uiState.filterBy, updateFeedLocal]
   );
 
   const handleToggleStar = useCallback(
@@ -686,7 +682,9 @@ export const ArticleList: React.FC = () => {
                 <button
                   key={filter}
                   type="button"
-                  onClick={() => setUIState({ filterBy: filter })}
+                  onClick={() =>
+                    setUIState({ filterBy: filter, selectedArticleId: undefined })
+                  }
                   className={cn(
                     'rounded-md px-2.5 py-0.5 text-[11px] font-medium transition-colors',
                     active
