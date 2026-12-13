@@ -14,6 +14,18 @@ import type {
   SortBy,
 } from '@/types';
 import { extractExcerpt, getStartOfLocalDay } from '@/lib/utils';
+import {
+  POPUP_RECENT_SCAN_ARTICLES,
+  POPUP_RECENT_TIME_WINDOW_DAYS,
+  filterPopupUnreadCandidates,
+  type PopupUnreadMode,
+} from './popup-unread';
+
+export {
+  POPUP_RECENT_SCAN_ARTICLES,
+  POPUP_RECENT_TIME_WINDOW_DAYS,
+  type PopupUnreadMode,
+} from './popup-unread';
 
 export class RSSDatabase extends Dexie {
   feeds!: Table<Feed, string>;
@@ -73,6 +85,17 @@ export class RSSDatabase extends Dexie {
         }
       });
     });
+    // v11：默认全文抓取改为关闭。历史设置里可能存着 true，这里一次性关掉；
+    // 之后用户仍可在设置/单源里重新开启。
+    this.version(11).stores({}).upgrade(async (transaction) => {
+      await upgradeSettings(transaction);
+      await transaction
+        .table('settings')
+        .toCollection()
+        .modify((settings: { autoFetchFullContent?: boolean }) => {
+          settings.autoFetchFullContent = false;
+        });
+    });
   }
 }
 
@@ -93,7 +116,6 @@ const defaultSettings = {
   contentWidth: 'standard' as const,
   compactView: false,
   showFeedIcons: true,
-  showFeedUpdateTime: true,
   enableKeyboardShortcuts: true,
   defaultArticleFilter: 'unread' as const,
   enableTranslation: false,
@@ -106,6 +128,7 @@ const defaultSettings = {
   bodyTranslationProvider: 'ai' as const,
   defaultTranslationView: 'original' as const,
   enableAI: false,
+  disableDailyDigest: false,
   aiApiEndpoint: 'https://api.openai.com/v1',
   aiApiKey: '',
   aiModel: 'gpt-4o-2024-11-20',
@@ -117,7 +140,12 @@ const defaultSettings = {
   aiAutoAnalyzeOnOpen: false,
   showAttentionHighlights: true,
   showArticleQuality: true,
-  autoFetchFullContent: true,
+  autoFetchFullContent: false,
+  popupUnreadMode: 'all' as const,
+  popupRecentCount: POPUP_RECENT_SCAN_ARTICLES,
+  popupRecentDays: POPUP_RECENT_TIME_WINDOW_DAYS,
+  experimentalSidebarTree: false,
+  experimentalDownloads: false,
   articleTitleLines: 1 as const,
   articleExcerptLines: 2 as const,
 };
@@ -176,6 +204,27 @@ export function normalizeSettings(partial: Partial<Settings>): Settings {
       ? partial.aiPrimaryProviderName.trim()
       : defaultSettings.aiPrimaryProviderName,
     aiFallbackProviders: normalizeAIProviderSettings(partial.aiFallbackProviders, primaryId),
+    popupUnreadMode:
+      partial.popupUnreadMode === 'all' ||
+      partial.popupUnreadMode === 'time' ||
+      partial.popupUnreadMode === 'count'
+        ? partial.popupUnreadMode
+        : defaultSettings.popupUnreadMode,
+    popupRecentCount:
+      typeof partial.popupRecentCount === 'number' &&
+      Number.isFinite(partial.popupRecentCount) &&
+      partial.popupRecentCount > 0
+        ? Math.round(partial.popupRecentCount)
+        : defaultSettings.popupRecentCount,
+    popupRecentDays:
+      typeof partial.popupRecentDays === 'number' &&
+      Number.isFinite(partial.popupRecentDays) &&
+      partial.popupRecentDays > 0
+        ? Math.round(partial.popupRecentDays)
+        : defaultSettings.popupRecentDays,
+    experimentalSidebarTree: partial.experimentalSidebarTree === true,
+    experimentalDownloads: partial.experimentalDownloads === true,
+    disableDailyDigest: partial.disableDailyDigest === true,
   };
 }
 
@@ -391,10 +440,39 @@ export async function getArticlesByFeedIds(
   return collection.reverse().sortBy('pubDate');
 }
 
-export async function getRecentUnreadArticles(limit: number): Promise<Article[]> {
+export async function getPopupUnreadArticles(
+  limit: number,
+  mode: PopupUnreadMode = 'all',
+  recentCount = POPUP_RECENT_SCAN_ARTICLES,
+  recentDays = POPUP_RECENT_TIME_WINDOW_DAYS
+): Promise<Article[]> {
   if (limit <= 0) return [];
-  return db.articles.orderBy('pubDate').reverse()
-    .filter(article => article.isRead === false).limit(limit).toArray();
+
+  const now = Date.now();
+
+  if (mode === 'time') {
+    const cutoff = now - recentDays * 24 * 60 * 60 * 1000;
+    const windowed = await db.articles.where('pubDate').aboveOrEqual(cutoff).toArray();
+    return filterPopupUnreadCandidates(windowed, 'time', now, recentCount, recentDays).slice(0, limit);
+  }
+
+  if (mode === 'count') {
+    // 只扫最近 N 篇，因此需要先按时间取这批再筛未读
+    const recent = await db.articles.orderBy('pubDate').reverse().limit(recentCount).toArray();
+    return filterPopupUnreadCandidates(recent, 'count', now, recentCount).slice(0, limit);
+  }
+
+  return db.articles
+    .orderBy('pubDate')
+    .reverse()
+    .filter(article => article.isRead === false)
+    .limit(limit)
+    .toArray();
+}
+
+/** 兼容旧调用：等价于「全部未读」模式。 */
+export function getRecentUnreadArticles(limit: number): Promise<Article[]> {
+  return getPopupUnreadArticles(limit, 'all');
 }
 
 export interface ArticleQueryScope {

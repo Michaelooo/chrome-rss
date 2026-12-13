@@ -14,6 +14,7 @@ import {
   Sparkles,
   Check,
   Inbox,
+  Download,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/store';
@@ -25,10 +26,11 @@ import {
   markArticleAsRead as persistReadStatus,
   type ArticleQueryScope,
 } from '@/lib/storage/db';
-import type { Article, SortBy, ViewMode } from '@/types';
+import type { Article, FeedEnclosure, SortBy, ViewMode } from '@/types';
 import type { ArticlePresentation } from '@/lib/ai/presentation';
 import { getArticlePresentations } from '@/lib/ai/presentation';
 import { prefetchArticleDocument } from '@/lib/content/article-document';
+import { collectTorrents, downloadTorrent } from '@/lib/chrome/torrent';
 import {
   LruCache,
   cn,
@@ -59,6 +61,9 @@ interface ArticleListItem {
   tags: string[];
   excerpt: string;
   thumbnailUrl?: string;
+  enclosures?: FeedEnclosure[];
+  magnets?: string[];
+  seeders?: number;
 }
 
 const metaExtractCache = new LruCache<string, { excerpt: string; thumbnailUrl?: string }>(2000);
@@ -98,6 +103,9 @@ function projectArticle(article: Article): ArticleListItem {
     tags: mergedTags,
     excerpt: article.summary?.text || cached.excerpt,
     thumbnailUrl: cached.thumbnailUrl,
+    enclosures: article.enclosures,
+    magnets: article.magnets,
+    seeders: article.seeders,
   };
 }
 
@@ -822,6 +830,7 @@ export const ArticleList: React.FC = () => {
                   titleLines={settings?.articleTitleLines ?? 2}
                   excerptLines={settings?.articleExcerptLines ?? 2}
                   openLinksInNewTab={openLinksInNewTab}
+                  downloadsEnabled={settings?.experimentalDownloads === true}
                   presentation={presentations.get(article.id)}
                   onSelect={handleSelectArticle}
                   onToggleStar={handleToggleStar}
@@ -848,6 +857,7 @@ interface ArticleItemProps {
   titleLines: 1 | 2 | 3;
   excerptLines: 1 | 2 | 3;
   openLinksInNewTab: boolean;
+  downloadsEnabled: boolean;
   presentation?: ArticlePresentation;
   onSelect: (article: ArticleListItem) => void;
   onToggleStar: (article: ArticleListItem) => void;
@@ -867,6 +877,7 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
     titleLines,
     excerptLines,
     openLinksInNewTab,
+    downloadsEnabled,
     presentation,
     onSelect,
     onToggleStar,
@@ -875,6 +886,7 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
     markUnreadLabel,
   }) => {
     const [thumbFailed, setThumbFailed] = useState(false);
+    const { t } = useTranslation();
 
     const displayTitle = presentation?.title?.translatedTitle || article.title;
     const titleClass =
@@ -901,6 +913,26 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
         window.location.href = article.link;
       }
     };
+
+    const torrents = downloadsEnabled
+      ? collectTorrents(article as unknown as Article)
+      : [];
+    const handleDownload = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (torrents.length === 0) return;
+      downloadTorrent(torrents[0].url, torrents[0].title || article.title);
+    };
+    const downloadButton =
+      downloadsEnabled && torrents.length > 0 ? (
+        <button
+          type="button"
+          onClick={handleDownload}
+          title={t('articleReader.downloadAttachment')}
+          className="rounded p-1 text-ink-muted hover:bg-surface-hover hover:text-editorial-accent"
+        >
+          <Download className="h-3.5 w-3.5" />
+        </button>
+      ) : null;
 
     if (viewMode === 'compact') {
       return (
@@ -935,6 +967,7 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
             {formatRelativeTime(article.pubDate)}
           </span>
           <div className="hidden group-hover:flex items-center gap-0.5 flex-shrink-0">
+            {downloadButton}
             <button
               type="button"
               onClick={handleStar}
@@ -1029,6 +1062,7 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
                   ))}
                 </div>
                 <div className="flex items-center gap-0.5 flex-shrink-0">
+                  {downloadButton}
                   <button
                     type="button"
                     onClick={handleStar}
@@ -1149,6 +1183,7 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
                   article.isStarred ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                 )}
               >
+                {downloadButton}
                 <button
                   type="button"
                   onClick={handleStar}

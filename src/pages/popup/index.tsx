@@ -1,14 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
-import { Rss, Settings, ExternalLink, RefreshCw, Check, BookOpen } from 'lucide-react';
+import { Rss, Settings, ExternalLink, RefreshCw, Check, BookOpen, Download } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/lib/use-theme';
 import { Button } from '@/components/ui/Button';
 import { FeedIcon } from '@/components/ui/FeedIcon';
-import { db, getRecentUnreadArticles, markArticleAsRead } from '@/lib/storage/db';
+import {
+  db,
+  getPopupUnreadArticles,
+  getSettings,
+  markArticleAsRead,
+  POPUP_RECENT_SCAN_ARTICLES,
+  POPUP_RECENT_TIME_WINDOW_DAYS,
+} from '@/lib/storage/db';
 import type { Article } from '@/types';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
+import { collectTorrents, downloadTorrent } from '@/lib/chrome/torrent';
 import '@/lib/i18n';
 import '@/index.css';
 
@@ -21,13 +29,26 @@ const Popup: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [translatedTitles, setTranslatedTitles] = useState<Record<string, string>>({});
+  const [downloadsEnabled, setDownloadsEnabled] = useState(false);
 
   const loadData = async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
 
+    const settings = await getSettings();
+    setDownloadsEnabled(settings.experimentalDownloads === true);
+    const mode = settings.popupUnreadMode ?? 'all';
+    const recentCount = settings.popupRecentCount ?? POPUP_RECENT_SCAN_ARTICLES;
+    const recentDays = settings.popupRecentDays ?? POPUP_RECENT_TIME_WINDOW_DAYS;
+
     const [feeds, articles] = await Promise.all([
       db.feeds.toArray(),
-      getRecentUnreadArticles(15),
+      // 「全部」不截断；按篇数扫描数量、按时间回溯天数均由设置决定
+      getPopupUnreadArticles(
+        mode === 'count' ? recentCount : Number.MAX_SAFE_INTEGER,
+        mode,
+        recentCount,
+        recentDays
+      ),
     ]);
 
     const titleArtifacts =
@@ -216,6 +237,21 @@ const Popup: React.FC = () => {
                         {formatRelativeTime(article.pubDate)}
                       </span>
                       <div className="hidden group-hover:flex items-center gap-1 flex-shrink-0">
+                        {downloadsEnabled &&
+                          collectTorrents(article).length > 0 && (
+                            <button
+                              type="button"
+                              title={t('articleReader.downloadAttachment')}
+                              onClick={e => {
+                                e.stopPropagation();
+                                const torrent = collectTorrents(article)[0];
+                                if (torrent) downloadTorrent(torrent.url, torrent.title || article.title);
+                              }}
+                              className="rounded p-0.5 text-ink-muted hover:bg-surface-elevated hover:text-editorial-accent"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         <button
                           type="button"
                           title={t('popup.markRead')}

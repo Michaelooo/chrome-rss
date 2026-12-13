@@ -62,6 +62,13 @@ type DragPayload =
   | { type: 'folder'; id: string };
 type SelectableItem = { key: string; feedIds: string[]; folderId?: string };
 
+/** TEST 实验室：文件夹层级底色，父级最深、子级逐层变浅 */
+const FOLDER_DEPTH_TINTS = [
+  { bg: 'bg-gray-400/60 dark:bg-gray-600/80', hover: 'hover:bg-gray-400/80 dark:hover:bg-gray-600' },
+  { bg: 'bg-gray-300/80 dark:bg-gray-700/80', hover: 'hover:bg-gray-300 dark:hover:bg-gray-700' },
+  { bg: 'bg-gray-200 dark:bg-gray-800/70', hover: 'hover:bg-gray-300/80 dark:hover:bg-gray-700' },
+] as const;
+
 function CountBadge({ count, active = false }: { count: number; active?: boolean }) {
   if (count <= 0) return null;
 
@@ -137,6 +144,7 @@ export const Sidebar: React.FC = () => {
   const suppressClickRef = useRef(false);
 
   const showFeedIcons = settings?.showFeedIcons !== false;
+  const experimentalSidebarTree = settings?.experimentalSidebarTree === true;
 
   const rootFeeds = useMemo(
     () =>
@@ -209,7 +217,6 @@ export const Sidebar: React.FC = () => {
     [feeds]
   );
   useEffect(() => {
-    if (!settings?.showFeedUpdateTime) return;
     let cancelled = false;
     getLatestArticleTimes()
       .then(map => {
@@ -219,7 +226,7 @@ export const Sidebar: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [settings?.showFeedUpdateTime, feedFetchTimesKey]);
+  }, [feedFetchTimesKey]);
 
   useEffect(() => {
     setOrderedFolders(folders);
@@ -715,13 +722,11 @@ export const Sidebar: React.FC = () => {
     const errorTooltip = hasError
       ? `${t('sidebar.fetchErrorPrefix')}${feed.lastFetchError || 'Unknown error'}`
       : undefined;
-    const updateHint = settings?.showFeedUpdateTime
-      ? t('feedUpdate.hoverHint', {
-          time: latestTimes.has(feed.id)
-            ? formatFeedUpdateAge(latestTimes.get(feed.id), t)
-            : t('feedUpdate.never'),
-        })
-      : undefined;
+    const updateHint = t('feedUpdate.hoverHint', {
+      time: latestTimes.has(feed.id)
+        ? formatFeedUpdateAge(latestTimes.get(feed.id), t)
+        : t('feedUpdate.never'),
+    });
 
     return (
       <ContextMenu
@@ -803,6 +808,9 @@ export const Sidebar: React.FC = () => {
             isSelected
               ? 'bg-editorial-accent-soft text-editorial-accent font-medium'
               : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary',
+            experimentalSidebarTree &&
+              !isSelected &&
+              'rounded-md bg-gray-200/70 hover:bg-gray-300/70 dark:bg-gray-800/60 dark:hover:bg-gray-700/70',
             selectedFeedIds.has(feed.id) &&
               'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50',
             dragging?.type === 'feed' && dragging.id === feed.id && 'opacity-50'
@@ -834,9 +842,10 @@ export const Sidebar: React.FC = () => {
     const isExpanded = folder.isExpanded ?? true;
     const isSelected = uiState.selectedFolderId === folder.id && !uiState.specialView;
     const isDropTarget = dropTarget?.type === 'folder' && dropTarget.id === folder.id;
-    const indentStyle = depth > 0
+    const indentStyle = !experimentalSidebarTree && depth > 0
       ? { marginLeft: `${depth * 14}px`, width: `calc(100% - ${depth * 14}px)` }
       : undefined;
+    const tint = FOLDER_DEPTH_TINTS[Math.min(depth, FOLDER_DEPTH_TINTS.length - 1)];
 
     return (
       <div key={folder.id} style={indentStyle} className="w-full max-w-full overflow-hidden">
@@ -900,6 +909,8 @@ export const Sidebar: React.FC = () => {
               isSelected
                 ? 'bg-editorial-accent-soft text-editorial-accent font-medium'
                 : 'text-ink-primary hover:bg-surface-hover',
+              experimentalSidebarTree && !isSelected && tint.bg,
+              experimentalSidebarTree && !isSelected && tint.hover,
               selectedFolderIds.has(folder.id) &&
                 'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50',
               isDropTarget && 'ring-2 ring-editorial-accent/60'
@@ -951,9 +962,35 @@ export const Sidebar: React.FC = () => {
           </div>
         </ContextMenu>
         {isExpanded && (
-          <div className="mt-0.5 space-y-0.5">
-            {node.children.map(child => renderFolder(child, depth + 1))}
-            {folderFeeds.map(feed => renderFeedItem(feed, true))}
+          <div
+            className={cn(
+              'mt-0.5 space-y-0.5',
+              experimentalSidebarTree &&
+                'relative ml-3 border-l border-gray-300/80 pl-2 dark:border-gray-600/80'
+            )}
+          >
+            {node.children.map(child => (
+              <div
+                key={child.folder.id}
+                className={cn(
+                  experimentalSidebarTree &&
+                    "relative before:absolute before:-left-2 before:top-4 before:h-px before:w-2 before:bg-gray-300 before:content-[''] dark:before:bg-gray-600"
+                )}
+              >
+                {renderFolder(child, depth + 1)}
+              </div>
+            ))}
+            {folderFeeds.map(feed => (
+              <div
+                key={feed.id}
+                className={cn(
+                  experimentalSidebarTree &&
+                    "relative before:absolute before:-left-2 before:top-4 before:h-px before:w-2 before:bg-gray-300 before:content-[''] dark:before:bg-gray-600"
+                )}
+              >
+                {renderFeedItem(feed, true)}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -1043,10 +1080,12 @@ export const Sidebar: React.FC = () => {
               <CountBadge count={starredCount} active={isStarredSelected} />
             </button>
 
-            <button type="button" onClick={handleDigestClick} className={navItemClass(isDigestSelected)}>
-              <Newspaper className="w-4 h-4 flex-shrink-0 opacity-80" />
-              <span className="min-w-0 flex-1 text-left truncate">{t('sidebar.dailyDigest')}</span>
-            </button>
+            {!settings?.disableDailyDigest && (
+              <button type="button" onClick={handleDigestClick} className={navItemClass(isDigestSelected)}>
+                <Newspaper className="w-4 h-4 flex-shrink-0 opacity-80" />
+                <span className="min-w-0 flex-1 text-left truncate">{t('sidebar.dailyDigest')}</span>
+              </button>
+            )}
           </nav>
 
           <div className="border-t border-hairline pt-3 space-y-1">

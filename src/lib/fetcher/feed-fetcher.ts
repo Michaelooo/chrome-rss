@@ -77,6 +77,13 @@ export function rssItemToArticle(
     guid: guidOverride || getArticleGuidFromItem(item),
     isRead: false,
     isStarred: false,
+    enclosures: item.enclosures,
+    magnets: item.magnets,
+    seeders: item.seeders,
+    leechers: item.leechers,
+    infoHash: item.infoHash,
+    category: item.category,
+    size: item.size,
   };
 }
 

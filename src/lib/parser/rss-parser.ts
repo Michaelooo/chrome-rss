@@ -1,4 +1,4 @@
-import type { RSSFeed, RSSItem } from '@/types';
+import type { FeedEnclosure, RSSFeed, RSSItem } from '@/types';
 import { decodeHtmlEntities } from '@/lib/utils';
 
 interface XmlNode {
@@ -114,6 +114,7 @@ export class RSSParser {
       author: author || undefined,
       pubDate,
       guid,
+      ...extractAttachments(item, { link, description, content }),
     };
   }
 
@@ -181,6 +182,7 @@ export class RSSParser {
       author: author || undefined,
       pubDate,
       guid,
+      ...extractAttachments(entry, { link, description, content }),
     };
   }
 }
@@ -214,6 +216,134 @@ function extractMediaImage(item: XmlNode): string | undefined {
     return extractMediaImage(mediaGroup);
   }
   return undefined;
+}
+
+const TORRENT_MIME = 'application/x-bittorrent';
+const MAGNET_PATTERN = /magnet:\?xt=urn:btih:[a-zA-Z0-9]+[^"'\s<>]*/gi;
+const TORRENT_URL_PATTERN = /\.torrent(?:[?#].*)?$/i;
+
+/** 汇总 enclosure / Atom enclosure / 正文 magnet / .torrent 链接 */
+function extractAttachments(
+  node: XmlNode,
+  source: { link?: string; description?: string; content?: string }
+): Partial<RSSItem> {
+  const rawEnclosures = collectEnclosures(node);
+  const enclosureMagnets = rawEnclosures.filter(enclosure =>
+    enclosure.url.toLowerCase().startsWith('magnet:')
+  );
+  const enclosures = rawEnclosures.filter(
+    enclosure => !enclosure.url.toLowerCase().startsWith('magnet:')
+  );
+  const infoHash = getTextContent(findChild(node, 'nyaa:infohash'))?.toLowerCase();
+
+  if (enclosures.length === 0 && source.link && TORRENT_URL_PATTERN.test(source.link)) {
+    enclosures.push({ url: source.link, type: TORRENT_MIME });
+  }
+
+  for (const htmlEnclosure of collectHtmlTorrentLinks(
+    [source.description, source.content],
+    source.link
+  )) {
+    if (!enclosures.some(enclosure => enclosure.url === htmlEnclosure.url)) {
+      enclosures.push(htmlEnclosure);
+    }
+  }
+
+  const magnets = collectMagnets(
+    [source.description, source.content, ...enclosureMagnets.map(enclosure => enclosure.url)],
+    enclosures.some(enclosure => enclosure.type === TORRENT_MIME) ? infoHash : undefined
+  );
+
+  return {
+    enclosures: enclosures.length > 0 ? enclosures : undefined,
+    magnets,
+    seeders: toFiniteNumber(getTextContent(findChild(node, 'nyaa:seeders'))),
+    leechers: toFiniteNumber(getTextContent(findChild(node, 'nyaa:leechers'))),
+    category:
+      getTextContent(findChild(node, 'nyaa:category')) ||
+      getTextContent(findChild(node, 'category')),
+    size: getTextContent(findChild(node, 'nyaa:size')),
+    infoHash,
+  };
+}
+
+function collectEnclosures(node: XmlNode): FeedEnclosure[] {
+  const enclosures: FeedEnclosure[] = [];
+  const add = (attributes: Record<string, string>, urlAttribute: 'url' | 'href') => {
+    const url = attributes[urlAttribute]?.trim();
+    if (!url) return;
+    const enclosure: FeedEnclosure = { url };
+    const type = attributes.type?.trim();
+    if (type) enclosure.type = type;
+    const length = toFiniteNumber(attributes.length);
+    if (length !== undefined) enclosure.length = length;
+    const title = attributes.title?.trim();
+    if (title) enclosure.title = title;
+    enclosures.push(enclosure);
+  };
+
+  for (const child of findChildren(node, 'enclosure')) {
+    add(child.attributes, 'url');
+  }
+  for (const linkNode of findChildren(node, 'link')) {
+    if (linkNode.attributes.rel !== 'enclosure') continue;
+    add(linkNode.attributes, 'href');
+  }
+  return enclosures;
+}
+
+function collectHtmlTorrentLinks(
+  htmlParts: (string | undefined)[],
+  baseUrl?: string
+): FeedEnclosure[] {
+  const links: FeedEnclosure[] = [];
+  const seen = new Set<string>();
+  const hrefPattern = /href\s*=\s*["']([^"']+\.torrent(?:[^"']*)?)["']/gi;
+
+  for (const html of htmlParts) {
+    if (!html) continue;
+    for (const match of html.matchAll(hrefPattern)) {
+      const value = match[1].trim();
+      let url = value;
+      try {
+        url = new URL(value, baseUrl).toString();
+      } catch {
+        // 保留原值
+      }
+      if (!/^https?:\/\/|^\/\//i.test(url)) continue;
+      if (url.startsWith('//')) url = `https:${url}`;
+      if (seen.has(url)) continue;
+      seen.add(url);
+      links.push({ url, type: TORRENT_MIME });
+    }
+  }
+  return links;
+}
+
+function collectMagnets(htmlParts: (string | undefined)[], infoHash?: string): string[] {
+  const seen = new Set<string>();
+  const magnets: string[] = [];
+  const add = (value: string) => {
+    const key = value.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    magnets.push(value);
+  };
+
+  for (const html of htmlParts) {
+    if (!html) continue;
+    for (const match of html.matchAll(MAGNET_PATTERN)) {
+      add(match[0]);
+    }
+  }
+  if (infoHash) add(`magnet:?xt=urn:btih:${infoHash}`);
+  return magnets;
+}
+
+function toFiniteNumber(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number(value.trim());
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 function parseXmlDocument(xml: string): XmlNode {

@@ -52,6 +52,7 @@ import { dispatchAppCommand, subscribeAppCommand } from '@/lib/keyboard';
 import { ReaderAppearancePopover, resolveFontFamilyClass } from './ReaderAppearancePopover';
 import { ArticleToc, type TocHeading } from './ArticleToc';
 import { ImageLightbox, type LightboxImage } from './ImageLightbox';
+import { TorrentActions } from '@/components/feed/TorrentActions';
 
 const FONT_SIZE_CLASS: Record<Settings['fontSize'], string> = {
   small: 'text-[14.5px]',
@@ -1181,6 +1182,12 @@ export const ArticleReader: React.FC = () => {
                   {toolbarControls}
                 </div>
               </div>
+              {settings?.experimentalDownloads &&
+                ((article.enclosures?.length ?? 0) > 0 || (article.magnets?.length ?? 0) > 0) && (
+                  <div className="mt-3 flex justify-center">
+                    <TorrentActions article={article} />
+                  </div>
+                )}
             </div>
 
             {/* Subtle Notices (no noisy debug pills!) */}
