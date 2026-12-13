@@ -327,6 +327,7 @@ const Options: React.FC = () => {
               <option value="light">{t('settings.themeLight')}</option>
               <option value="sepia">{t('settings.themeSepia')}</option>
               <option value="dark">{t('settings.themeDark')}</option>
+              <option value="classic">{t('settings.themeClassic')}</option>
               <option value="auto">{t('settings.themeAuto')}</option>
             </select>
           </div>

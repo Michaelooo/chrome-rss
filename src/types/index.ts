@@ -269,7 +269,7 @@ export interface AIProviderSettings {
 
 export interface Settings {
   language: 'zh' | 'en';
-  theme: 'light' | 'dark' | 'auto' | 'sepia';
+  theme: 'light' | 'dark' | 'auto' | 'sepia' | 'classic';
   defaultUpdateInterval: number;
   enableNotifications: boolean;
   maxArticlesPerFeed: number;
