@@ -15,6 +15,10 @@ export interface Feed {
   lastFetchError?: string;
   unreadCount: number;
   fullContentFetch?: boolean;
+  /** 侧栏条目的自定义底色 */
+  color?: string;
+  /** 侧栏条目的自定义文字颜色 */
+  textColor?: string;
   etag?: string;
   lastModified?: string;
   createdAt: number;
@@ -221,6 +225,10 @@ export interface Folder {
   parentId?: string;
   order: number;
   isExpanded: boolean;
+  /** 侧栏条目的自定义底色 */
+  color?: string;
+  /** 侧栏条目的自定义文字颜色 */
+  textColor?: string;
   createdAt: number;
   updatedAt: number;
 }

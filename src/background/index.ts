@@ -198,6 +198,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true; // Keep channel open for async response
   }
 
+  if (message.type === 'UPDATE_FEEDS') {
+    updateFeedsByIds(message.feedIds ?? [])
+      .then(result => sendResponse(result))
+      .catch(error => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
   if (message.type === 'UPDATE_FOLDER_FEEDS') {
     updateFolderFeeds(message.folderId)
       .then(result => sendResponse({ success: true, ...result }))
@@ -353,6 +360,15 @@ async function updateFolderFeeds(folderId: string) {
   await updateUnreadBadge();
   await chrome.runtime.sendMessage({ type: 'FEEDS_UPDATED' }).catch(() => {});
   return result;
+}
+
+async function updateFeedsByIds(feedIds: string[]) {
+  const wanted = new Set(feedIds);
+  const feeds = (await db.feeds.toArray()).filter(feed => wanted.has(feed.id));
+  const result = await refreshFeedBatch(feeds, true);
+  await updateUnreadBadge();
+  await chrome.runtime.sendMessage({ type: 'FEEDS_UPDATED' }).catch(() => {});
+  return { success: true, updated: result.updatedCount, newArticles: result.newArticlesCount };
 }
 
 async function resumeInterruptedJobs(): Promise<void> {
