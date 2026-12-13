@@ -282,6 +282,8 @@ export interface Settings {
   contentWidth: 'narrow' | 'standard' | 'wide' | 'xwide';
   compactView: boolean;
   showFeedIcons: boolean;
+  /** 是否在侧栏悬停订阅源时显示最近更新时间，默认开启 */
+  showFeedUpdateTime: boolean;
   enableKeyboardShortcuts: boolean;
   defaultArticleFilter: 'all' | 'unread';
   enableTranslation: boolean;

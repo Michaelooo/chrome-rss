@@ -17,6 +17,7 @@ import {
   RefreshCw,
   CheckCheck,
   Palette,
+  History,
   X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -45,8 +46,11 @@ import { FolderRenameDialog } from '@/components/feed/FolderRenameDialog';
 import { EditFeedDialog } from '@/components/feed/EditFeedDialog';
 import { MoveFeedsDialog } from '@/components/feed/MoveFeedsDialog';
 import { ColorPickerDialog } from '@/components/feed/ColorPickerDialog';
+import { FeedUpdateOverviewDialog } from '@/components/feed/FeedUpdateOverviewDialog';
 import { FilterList } from '@/components/filter/FilterList';
 import { readableTextColor } from '@/lib/utils/color';
+import { getLatestArticleTimes } from '@/lib/storage/db';
+import { formatFeedUpdateAge } from '@/lib/utils/feed-update';
 import {
   buildFolderTree,
   collectDescendantFolderIds,
@@ -112,6 +116,7 @@ export const Sidebar: React.FC = () => {
   const [selectedFolderIds, setSelectedFolderIds] = useState<Set<string>>(() => new Set());
   const [showMoveFeeds, setShowMoveFeeds] = useState(false);
   const [showBatchDelete, setShowBatchDelete] = useState(false);
+  const [showUpdateOverview, setShowUpdateOverview] = useState(false);
   const [colorTarget, setColorTarget] = useState<{
     feedIds?: string[];
     folderIds?: string[];
@@ -119,6 +124,7 @@ export const Sidebar: React.FC = () => {
     value?: string;
     textValue?: string;
   } | null>(null);
+  const [latestTimes, setLatestTimes] = useState<Map<string, number>>(new Map());
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [renameFolder, setRenameFolder] = useState<FolderType | null>(null);
   const [editingFeed, setEditingFeed] = useState<Feed | null>(null);
@@ -197,6 +203,23 @@ export const Sidebar: React.FC = () => {
     for (const feed of rootFeeds) items.push({ key: `feed:${feed.id}`, feedIds: [feed.id] });
     return items;
   }, [folderTree, folderFeedIds, orderedFeedsByFolder, rootFeeds]);
+
+  const feedFetchTimesKey = useMemo(
+    () => feeds.map(feed => `${feed.id}:${feed.lastFetchTime}`).join('|'),
+    [feeds]
+  );
+  useEffect(() => {
+    if (!settings?.showFeedUpdateTime) return;
+    let cancelled = false;
+    getLatestArticleTimes()
+      .then(map => {
+        if (!cancelled) setLatestTimes(map);
+      })
+      .catch(error => console.error('Failed to load latest article times:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [settings?.showFeedUpdateTime, feedFetchTimesKey]);
 
   useEffect(() => {
     setOrderedFolders(folders);
@@ -692,6 +715,13 @@ export const Sidebar: React.FC = () => {
     const errorTooltip = hasError
       ? `${t('sidebar.fetchErrorPrefix')}${feed.lastFetchError || 'Unknown error'}`
       : undefined;
+    const updateHint = settings?.showFeedUpdateTime
+      ? t('feedUpdate.hoverHint', {
+          time: latestTimes.has(feed.id)
+            ? formatFeedUpdateAge(latestTimes.get(feed.id), t)
+            : t('feedUpdate.never'),
+        })
+      : undefined;
 
     return (
       <ContextMenu
@@ -758,7 +788,7 @@ export const Sidebar: React.FC = () => {
             }
             handleFeedClickWithSelection(event, feed.id);
           }}
-          title={errorTooltip || feed.title}
+          title={updateHint || errorTooltip || feed.title}
           style={
             feed.color
               ? {
@@ -958,6 +988,15 @@ export const Sidebar: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setShowUpdateOverview(true)}
+            className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
+            title={t('sidebar.updateOverview')}
+            aria-label={t('sidebar.updateOverview')}
+          >
+            <History className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => setShowAddFeed(true)}
             className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
             title={t('sidebar.addFeed')}
@@ -1143,6 +1182,10 @@ export const Sidebar: React.FC = () => {
         value={colorTarget?.value}
         textValue={colorTarget?.textValue}
         onSelect={(color, textColor) => void applyColor(color, textColor)}
+      />
+      <FeedUpdateOverviewDialog
+        open={showUpdateOverview}
+        onOpenChange={setShowUpdateOverview}
       />
 
       {/* Accessible Radix Dialog for Filter Rules */}

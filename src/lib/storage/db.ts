@@ -93,6 +93,7 @@ const defaultSettings = {
   contentWidth: 'standard' as const,
   compactView: false,
   showFeedIcons: true,
+  showFeedUpdateTime: true,
   enableKeyboardShortcuts: true,
   defaultArticleFilter: 'unread' as const,
   enableTranslation: false,
@@ -598,6 +599,27 @@ export async function queryArticles(
 
 export async function getStarredCount(): Promise<number> {
   return db.articles.orderBy('starredAt').count();
+}
+
+/**
+ * 每个订阅源最新一篇文章的发布时间。
+ *
+ * 用 [feedId+pubDate] 复合索引逐个源取最后一条，而不是把全部文章读进内存
+ * 再分组 —— 库里有几十万篇文章时，后者会直接把标签页卡死。
+ */
+export async function getLatestArticleTimes(): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  const feedIds = (await db.feeds.toArray()).map(feed => feed.id);
+
+  for (const feedId of feedIds) {
+    const latest = await db.articles
+      .where('[feedId+pubDate]')
+      .between([feedId, Dexie.minKey], [feedId, Dexie.maxKey])
+      .last();
+    if (latest) result.set(feedId, latest.pubDate);
+  }
+
+  return result;
 }
 
 export async function getTodayCount(): Promise<number> {

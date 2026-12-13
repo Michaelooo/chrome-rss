@@ -580,6 +580,24 @@ const Options: React.FC = () => {
                   className="w-4 h-4"
                 />
               </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-sm font-medium text-ink-secondary">
+                    {t('settings.showFeedUpdateTime')}
+                  </label>
+                  <p className="text-xs text-ink-muted">
+                    {t('settings.showFeedUpdateTimeDesc')}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.showFeedUpdateTime ?? true}
+                  onChange={(e) =>
+                    setSettings({ ...settings, showFeedUpdateTime: e.target.checked })
+                  }
+                  className="w-4 h-4"
+                />
+              </div>
               <div>
                 <label className="block text-sm font-medium text-ink-secondary mb-2">
                   {t('settings.fontFamily')}
