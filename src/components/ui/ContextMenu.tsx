@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 
 export interface ContextMenuItem {
@@ -41,6 +42,32 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     }
   };
 
+  useLayoutEffect(() => {
+    if (!isOpen || !menuRef.current) return;
+
+    const menu = menuRef.current;
+    const rect = menu.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const EDGE_PADDING = 8;
+
+    let x = position.x;
+    let y = position.y;
+
+    if (x + rect.width > viewportWidth - EDGE_PADDING) {
+      x = viewportWidth - rect.width - EDGE_PADDING;
+    }
+    if (y + rect.height > viewportHeight - EDGE_PADDING) {
+      y = viewportHeight - rect.height - EDGE_PADDING;
+    }
+
+    x = Math.max(EDGE_PADDING, x);
+    y = Math.max(EDGE_PADDING, y);
+
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+  }, [isOpen, position]);
+
   useEffect(() => {
     if (!isOpen) return;
 
@@ -59,32 +86,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     document.addEventListener('scroll', closeMenu, true);
     document.addEventListener('keydown', handleKeyDown);
 
-    if (menuRef.current) {
-      const menu = menuRef.current;
-      const rect = menu.getBoundingClientRect();
-      const viewportWidth = window.innerWidth;
-      const viewportHeight = window.innerHeight;
-
-      let x = position.x;
-      let y = position.y;
-
-      if (x + rect.width > viewportWidth - 8) {
-        x = Math.max(8, viewportWidth - rect.width - 8);
-      }
-      if (y + rect.height > viewportHeight - 8) {
-        y = Math.max(8, viewportHeight - rect.height - 8);
-      }
-
-      menu.style.left = `${x}px`;
-      menu.style.top = `${y}px`;
-    }
-
     return () => {
       document.removeEventListener('mousedown', handleMouseDown);
       document.removeEventListener('scroll', closeMenu, true);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, position, closeMenu]);
+  }, [isOpen, closeMenu]);
 
   return (
     <>
@@ -92,36 +99,38 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         {children}
       </div>
 
-      {isOpen && (
-        <div
-          ref={menuRef}
-          role="menu"
-          className="fixed z-50 min-w-[176px] rounded-xl border border-hairline-strong bg-surface-elevated p-1 shadow-xl"
-          style={{ left: position.x, top: position.y }}
-        >
-          {items.map((item, index) => (
-            <React.Fragment key={`${item.label}-${index}`}>
-              {item.dividerBefore && <div className="my-1 border-t border-hairline" />}
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => handleItemClick(item)}
-                disabled={item.disabled}
-                className={cn(
-                  'w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors text-left',
-                  'disabled:opacity-45 disabled:cursor-not-allowed',
-                  item.variant === 'destructive'
-                    ? 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40'
-                    : 'text-ink-primary hover:bg-surface-hover'
-                )}
-              >
-                {item.icon && <span className="flex-shrink-0 opacity-80">{item.icon}</span>}
-                <span className="truncate">{item.label}</span>
-              </button>
-            </React.Fragment>
-          ))}
-        </div>
-      )}
+      {isOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            className="fixed z-50 min-w-[176px] rounded-xl border border-hairline-strong bg-surface-elevated p-1 shadow-xl"
+            style={{ left: position.x, top: position.y }}
+          >
+            {items.map((item, index) => (
+              <React.Fragment key={`${item.label}-${index}`}>
+                {item.dividerBefore && <div className="my-1 border-t border-hairline" />}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleItemClick(item)}
+                  disabled={item.disabled}
+                  className={cn(
+                    'w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors text-left',
+                    'disabled:opacity-45 disabled:cursor-not-allowed',
+                    item.variant === 'destructive'
+                      ? 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40'
+                      : 'text-ink-primary hover:bg-surface-hover'
+                  )}
+                >
+                  {item.icon && <span className="flex-shrink-0 opacity-80">{item.icon}</span>}
+                  <span className="truncate">{item.label}</span>
+                </button>
+              </React.Fragment>
+            ))}
+          </div>,
+          document.body
+        )}
     </>
   );
 };

@@ -264,6 +264,21 @@ html[data-theme='dark'] {
     font-size: 1.06em;
   }
 
+  .article-content .article-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.9rem;
+    margin-top: 0.25em;
+    margin-bottom: 0.75em;
+    font-size: 0.85em;
+    color: var(--ink-muted);
+  }
+
+  .article-content h3:has(+ .article-meta-row) {
+    margin-bottom: 0.25em;
+  }
+
   .article-content hr {
     margin: 2.25em auto;
     border: 0;

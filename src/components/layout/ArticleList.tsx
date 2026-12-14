@@ -133,18 +133,21 @@ export const ArticleList: React.FC = () => {
     return map;
   }, [feeds]);
 
-  const feedTitleMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const feed of feeds) {
-      map.set(feed.id, feed.title || feed.url);
-    }
-    return map;
-  }, [feeds]);
+  const feedsRef = useRef(feeds);
+  feedsRef.current = feeds;
 
   const feedIdentityKey = useMemo(
     () => feeds.map(feed => `${feed.id}:${feed.title || feed.url || ''}`).join('|'),
     [feeds]
   );
+
+  const feedTitleMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const feed of feedsRef.current) {
+      map.set(feed.id, feed.title || feed.url);
+    }
+    return map;
+  }, [feedIdentityKey]);
 
   const currentScope = useMemo<ArticleQueryScope>(
     () => ({
@@ -210,7 +213,10 @@ export const ArticleList: React.FC = () => {
 
       const selectedId = useAppStore.getState().uiState.selectedArticleId;
       if (selectedId && !projected.some(item => item.id === selectedId) && !result.hasMore) {
-        setUIState({ selectedArticleId: undefined });
+        const stillExists = await db.articles.get(selectedId);
+        if (seq === loadSeqRef.current && !stillExists) {
+          setUIState({ selectedArticleId: undefined });
+        }
       }
     } catch (error) {
       console.error('Failed to load articles:', error);

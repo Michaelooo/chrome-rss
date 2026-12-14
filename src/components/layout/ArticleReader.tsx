@@ -36,7 +36,7 @@ import {
 } from '@/lib/storage/db';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
 import { enableImageReferer } from '@/lib/chrome/image-referer';
-import { fetchFullContent } from '@/lib/fetcher/full-content-fetcher';
+import { fetchFullContent, isHelloGitHubPeriodicalUrl } from '@/lib/fetcher/full-content-fetcher';
 import { cn, estimateReadingMinutes, formatRelativeTime, isMostlyCjk } from '@/lib/utils';
 import { emitArticleUpdated, subscribeArticleUpdated } from '@/lib/events/articles';
 import { translateArticleWithGoogle } from '@/lib/translation';
@@ -233,6 +233,7 @@ export const ArticleReader: React.FC = () => {
 
   const loadSeqRef = useRef(0);
   const imageRefererRetriesRef = useRef<Set<string>>(new Set());
+  const autoUpgradedFullContentRef = useRef<Set<string>>(new Set());
   const contentRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
@@ -479,9 +480,21 @@ export const ArticleReader: React.FC = () => {
     [article, isFetchingFullContent, settings?.defaultTranslationView, t]
   );
 
-  // Auto-fetch full content when configured on feed or globally
+  // Auto-fetch full content when configured on feed or globally, or upgrade legacy HelloGitHub extractions once
   useEffect(() => {
-    if (!article || article.fullContent) return;
+    if (!article) return;
+    if (
+      article.fullContent &&
+      article.link &&
+      isHelloGitHubPeriodicalUrl(article.link) &&
+      !article.fullContent.includes('data-hg-volume') &&
+      !autoUpgradedFullContentRef.current.has(article.id)
+    ) {
+      autoUpgradedFullContentRef.current.add(article.id);
+      void handleFetchFullContent(true);
+      return;
+    }
+    if (article.fullContent) return;
     const feed = feeds.find(f => f.id === article.feedId);
     if (!feed?.fullContentFetch && !settings?.autoFetchFullContent) return;
     void handleFetchFullContent();

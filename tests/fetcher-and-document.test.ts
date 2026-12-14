@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addFeed, db, updateSettings } from '../src/lib/storage/db';
 import { FeedFetcher } from '../src/lib/fetcher/feed-fetcher';
+import { fetchFullContent } from '../src/lib/fetcher/full-content-fetcher';
 import {
   getOrBuildArticleDocument,
   invalidateArticleDocumentCache,
@@ -129,5 +130,116 @@ describe('ArticleDocument LRU and IndexedDB reuse cache', () => {
     });
     expect(expanded?.source).toBe('fullContent');
     expect(expanded?.contentHash).not.toBe(first?.contentHash);
+  });
+});
+
+describe('HelloGitHub periodical full-content extraction', () => {
+  it('extracts structured categories, project headings, horizontal metadata, and preserved !gif images', async () => {
+    const nextData = {
+      props: {
+        pageProps: {
+          volume: {
+            current_num: 128,
+            data: [
+              {
+                category_name: 'Python 项目',
+                items: [
+                  {
+                    name: 'auto-ontology',
+                    full_name: 'NVIDIA/auto-ontology',
+                    description: '帮 AI 看懂业务数据的框架。\n支持多种数据引擎。',
+                    github_url: 'https://github.com/NVIDIA/auto-ontology',
+                    stars: 16000,
+                    forks: 1400,
+                    image_path: '/i/sample.gif',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const htmlFixture = `<!doctype html>
+      <html>
+        <body>
+          <div>
+            <img src="https://img.hellogithub.com/i/sample.gif!gif" alt="auto-ontology" />
+          </div>
+          <script id="__NEXT_DATA__" type="application/json">${JSON.stringify(nextData)}</script>
+        </body>
+      </html>`;
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(htmlFixture, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    const extracted = await fetchFullContent('https://hellogithub.com/periodical/volume/128');
+    const doc = new DOMParser().parseFromString(extracted, 'text/html');
+
+    expect(doc.querySelector('[data-hg-volume="128"]')).toBeTruthy();
+    expect(doc.querySelector('h2')?.textContent).toBe('Python 项目');
+    const h3 = doc.querySelector('h3');
+    expect(h3?.textContent).toContain('1、');
+    expect(h3?.querySelector('a')?.getAttribute('href')).toBe('https://github.com/NVIDIA/auto-ontology');
+
+    const metaRow = doc.querySelector('p.article-meta-row');
+    expect(metaRow).toBeTruthy();
+    expect(metaRow?.textContent).toContain('Star 1.6w');
+    expect(metaRow?.textContent).toContain('Fork 1.4k');
+    expect(metaRow?.querySelector('a')?.getAttribute('href')).toBe(
+      'https://hellogithub.com/repository/NVIDIA/auto-ontology'
+    );
+    // Star/Fork must NOT be stacked as separate <p> tags
+    const paragraphs = Array.from(doc.querySelectorAll('p')).map(p => p.textContent?.trim());
+    expect(paragraphs.filter(t => t === 'Star 1.6w')).toHaveLength(0);
+    expect(doc.querySelector('figure img')?.getAttribute('src')).toBe(
+      'https://img.hellogithub.com/i/sample.gif!gif'
+    );
+
+    // Ensure ArticleDocument sanitizer preserves the structured markup & metadata row
+    const built = await getOrBuildArticleDocument({
+      id: 'hg-128',
+      feedId: 'feed-hg',
+      title: 'HelloGitHub 第 128 期',
+      link: 'https://hellogithub.com/periodical/volume/128',
+      fullContent: extracted,
+      pubDate: Date.now(),
+      guid: 'hg-128',
+      isRead: false,
+      isStarred: false,
+      createdAt: Date.now(),
+    });
+    expect(built?.canonicalHtml).toContain('data-hg-volume="128"');
+    expect(built?.canonicalHtml).toContain('class="article-meta-row"');
+    expect(built?.canonicalHtml).toMatch(/<h2\b/);
+    expect(built?.canonicalHtml).toMatch(/<h3\b/);
+  });
+
+  it('falls back to Readability when __NEXT_DATA__ is absent', async () => {
+    const fallbackHtml = `<!doctype html>
+      <html>
+        <body>
+          <article>
+            <h1>Fallback Article</h1>
+            <p>This is a standard readable article body with enough content for Readability to extract cleanly.</p>
+          </article>
+        </body>
+      </html>`;
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(fallbackHtml, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    const extracted = await fetchFullContent('https://hellogithub.com/periodical/volume/999');
+    expect(extracted).toContain('Fallback Article');
+    expect(extracted).not.toContain('data-hg-volume');
   });
 });

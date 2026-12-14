@@ -30,6 +30,150 @@ function detectEncoding(buffer: ArrayBuffer, contentType: string): string {
  * Returns cleaned inner HTML.
  */
 const FULL_CONTENT_TIMEOUT_MS = 20_000;
+const HELLOGITHUB_PERIODICAL_PATTERN = /^https?:\/\/(?:www\.)?hellogithub\.com\/periodical\/volume\/\d+(?:[/?#]|$)/i;
+
+export function isHelloGitHubPeriodicalUrl(url: string): boolean {
+  return HELLOGITHUB_PERIODICAL_PATTERN.test(url.trim());
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatCompactCount(value: number): string {
+  if (value >= 10_000) {
+    const num = (value / 10_000).toFixed(1).replace(/\.0$/, '');
+    return `${num}w`;
+  }
+  if (value >= 1000) {
+    const num = (value / 1000).toFixed(1).replace(/\.0$/, '');
+    return `${num}k`;
+  }
+  return String(Math.round(value));
+}
+
+interface HelloGitHubVolumeItem {
+  name?: string;
+  full_name?: string;
+  description?: string;
+  github_url?: string;
+  stars?: number;
+  forks?: number;
+  image_path?: string | null;
+}
+
+interface HelloGitHubVolumeCategory {
+  category_name?: string;
+  items?: HelloGitHubVolumeItem[];
+}
+
+function tryExtractHelloGitHubPeriodical(doc: Document, url: string): string | null {
+  if (!isHelloGitHubPeriodicalUrl(url)) return null;
+
+  const nextDataEl = doc.querySelector('script#__NEXT_DATA__');
+  if (!nextDataEl?.textContent) return null;
+
+  let volume: { current_num?: number | string; data?: HelloGitHubVolumeCategory[] } | undefined;
+  try {
+    const parsed = JSON.parse(nextDataEl.textContent) as {
+      props?: { pageProps?: { volume?: { current_num?: number | string; data?: HelloGitHubVolumeCategory[] } } };
+    };
+    volume = parsed.props?.pageProps?.volume;
+  } catch {
+    return null;
+  }
+
+  if (!volume || !Array.isArray(volume.data) || volume.data.length === 0) {
+    return null;
+  }
+
+  // Index existing DOM <img> URLs by pathname so CDN suffixes like `.gif!gif` are preserved
+  const domImgByPath = new Map<string, string>();
+  doc.querySelectorAll<HTMLImageElement>('img[src]').forEach(img => {
+    const src = img.getAttribute('src');
+    if (!src) return;
+    try {
+      const parsed = new URL(src, url);
+      domImgByPath.set(parsed.pathname, parsed.href);
+    } catch {
+      // ignore invalid URLs
+    }
+  });
+
+  const sections: string[] = [];
+  let projectIndex = 0;
+
+  for (const category of volume.data) {
+    const items = Array.isArray(category.items) ? category.items : [];
+    if (items.length === 0) continue;
+
+    const categoryTitle = category.category_name?.trim() || '项目推荐';
+    const itemHtmlParts: string[] = [];
+
+    for (const item of items) {
+      projectIndex += 1;
+      const displayName = (item.name || item.full_name || '').trim();
+      if (!displayName) continue;
+
+      const headingContent = item.github_url
+        ? `<a href="${escapeHtml(item.github_url)}">${escapeHtml(displayName)}</a>`
+        : escapeHtml(displayName);
+      const heading = `<h3>${projectIndex}、 ${headingContent}</h3>`;
+
+      const metaSpans: string[] = [];
+      if (typeof item.stars === 'number') {
+        metaSpans.push(`<span>★ Star ${escapeHtml(formatCompactCount(item.stars))}</span>`);
+      }
+      if (typeof item.forks === 'number') {
+        metaSpans.push(`<span>Fork ${escapeHtml(formatCompactCount(item.forks))}</span>`);
+      }
+      if (item.full_name) {
+        metaSpans.push(
+          `<span><a href="https://hellogithub.com/repository/${encodeURI(item.full_name)}">HelloGitHub 详情</a></span>`
+        );
+      }
+      const metaRow = metaSpans.length > 0 ? `<p class="article-meta-row">${metaSpans.join('')}</p>` : '';
+
+      const descParagraphs = (item.description || '')
+        .trim()
+        .split(/\n+/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => `<p>${escapeHtml(line)}</p>`)
+        .join('');
+
+      let figureHtml = '';
+      if (item.image_path) {
+        let imgUrl: string;
+        if (/^https?:\/\//i.test(item.image_path)) {
+          imgUrl = item.image_path;
+        } else {
+          const normalizedPath = item.image_path.startsWith('/') ? item.image_path : `/${item.image_path}`;
+          imgUrl =
+            domImgByPath.get(normalizedPath) ??
+            `https://img.hellogithub.com${normalizedPath}${normalizedPath.endsWith('.gif') ? '!gif' : ''}`;
+        }
+        figureHtml = `<figure><img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(displayName)}" /></figure>`;
+      }
+
+      itemHtmlParts.push(`${heading}${metaRow}${descParagraphs}${figureHtml}`);
+    }
+
+    if (itemHtmlParts.length > 0) {
+      sections.push(`<h2>${escapeHtml(categoryTitle)}</h2>${itemHtmlParts.join('')}`);
+    }
+  }
+
+  if (sections.length === 0) return null;
+
+  const volumeAttr = escapeHtml(String(volume.current_num ?? ''));
+  return `<div class="hg-periodical" data-hg-volume="${volumeAttr}">${sections.join('')}</div>`;
+}
 
 export async function fetchFullContent(url: string): Promise<string> {
   const controller = new AbortController();
@@ -77,6 +221,14 @@ export async function fetchFullContent(url: string): Promise<string> {
   // Restore lazy-loaded media before Readability removes source-specific attributes.
   recoverLazyMedia(doc);
   resolveArticleUrls(doc, resolvedBase);
+
+  const structuredHtml = tryExtractHelloGitHubPeriodical(doc, resolvedBase);
+  if (structuredHtml) {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = structuredHtml;
+    resolveArticleUrls(wrapper, resolvedBase);
+    return wrapper.innerHTML;
+  }
 
   const reader = new Readability(doc, { keepClasses: false });
   const article = reader.parse();

@@ -223,7 +223,12 @@ describe('UI overhaul regressions and interactive features', () => {
       await act(async () => {
         trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }));
       });
-      expect(host.querySelector('[role="menu"]')).toBeTruthy();
+      const menu = document.body.querySelector('[role="menu"]');
+      expect(menu).toBeTruthy();
+      expect(menu.parentElement).toBe(document.body);
+      expect(host.querySelector('[role="menu"]')).toBeNull();
+      expect(menu.style.left).toBe('20px');
+      expect(menu.style.top).toBe('20px');
 
       const addedScrollCall = addSpy.mock.calls.find(call => call[0] === 'scroll');
       expect(addedScrollCall).toBeTruthy();
@@ -232,7 +237,7 @@ describe('UI overhaul regressions and interactive features', () => {
       await act(async () => {
         document.dispatchEvent(new Event('scroll'));
       });
-      await vi.waitFor(() => expect(host.querySelector('[role="menu"]')).toBeNull());
+      await vi.waitFor(() => expect(document.body.querySelector('[role="menu"]')).toBeNull());
       const removedScrollCall = removeSpy.mock.calls.find(
         call => call[0] === 'scroll' && call[1] === addedScrollCall[1] && call[2] === true
       );
@@ -308,6 +313,97 @@ describe('UI overhaul regressions and interactive features', () => {
       expect(host.textContent).not.toContain('Slow Article One');
     } finally {
       getSpy.mockRestore();
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('keeps selected article rendered in ArticleReader after clicking an unread item in unread mode', async () => {
+    const now = Date.now();
+    await db.feeds.add({
+      id: 'feed-unread-1',
+      url: 'https://example.test/rss',
+      title: 'Test Feed',
+      updateInterval: 30,
+      lastFetchTime: now,
+      lastFetchStatus: 'success',
+      unreadCount: 2,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.articles.bulkAdd([
+      {
+        id: 'unread-1',
+        feedId: 'feed-unread-1',
+        title: 'Unread Story One',
+        link: 'https://example.test/u1',
+        content: '<p>Full unread story content</p>',
+        pubDate: now,
+        guid: 'unread-1',
+        isRead: false,
+        isStarred: false,
+        createdAt: now,
+      },
+      {
+        id: 'unread-2',
+        feedId: 'feed-unread-1',
+        title: 'Unread Story Two',
+        link: 'https://example.test/u2',
+        content: '<p>Second unread story</p>',
+        pubDate: now - 1000,
+        guid: 'unread-2',
+        isRead: false,
+        isStarred: false,
+        createdAt: now,
+      },
+    ]);
+
+    await updateSettings({ autoFetchFullContent: false });
+    const loadedSettings = await import('../src/lib/storage/db').then(m => m.getSettings());
+    const feeds = await db.feeds.toArray();
+    useAppStore.setState({ settings: loadedSettings, feeds });
+    useAppStore.getState().setUIState({
+      filterBy: 'unread',
+      selectedFeedId: 'feed-unread-1',
+      selectedFolderId: undefined,
+      selectedArticleId: undefined,
+      searchQuery: '',
+      viewMode: 'list',
+      sortBy: 'date-desc',
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <>
+            <ArticleList />
+            <ArticleReader />
+          </>
+        )
+      );
+      await vi.waitFor(() => expect(host.textContent).toContain('Unread Story One'));
+
+      const firstItem = [...host.querySelectorAll('h3')].find(h => h.textContent === 'Unread Story One');
+      expect(firstItem).toBeTruthy();
+      await act(async () => firstItem.click());
+
+      await vi.waitFor(() => {
+        expect(host.textContent).not.toContain('articleReader.selectArticle');
+        expect(host.querySelector('article')?.textContent).toContain('Full unread story content');
+      });
+      expect(useAppStore.getState().uiState.selectedArticleId).toBe('unread-1');
+
+      // Even if a list reload happens while in unread mode, the open article must stay visible
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent('chrome-rss-reload-list'));
+        await new Promise(r => setTimeout(r, 30));
+      });
+      expect(useAppStore.getState().uiState.selectedArticleId).toBe('unread-1');
+      expect(host.querySelector('article')?.textContent).toContain('Full unread story content');
+    } finally {
       await act(async () => root.unmount());
       host.remove();
     }
