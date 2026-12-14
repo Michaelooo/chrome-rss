@@ -5,6 +5,12 @@ const LAZY_SRC_ATTRIBUTES = [
   'data-url',
   'data-image',
   'data-flickity-lazyload',
+  'data-actualsrc',
+  'data-original-src',
+  'data-origin-src',
+  'data-lazy',
+  'data-echo',
+  'data-src-retina',
 ];
 
 const LAZY_SRCSET_ATTRIBUTES = [
@@ -14,13 +20,49 @@ const LAZY_SRCSET_ATTRIBUTES = [
 ];
 
 const PLACEHOLDER_PATTERN = /(?:spacer|transparent|blank|placeholder)(?:[-_.]|$)/i;
+const TRACKING_PIXEL_URL_PATTERN =
+  /(?:feedburner\.com\/~(?:r|ff)\/|pixel\.wp\.com|stat\.medium\.com|feeds\.feedburner\.com|\/pixel\.(?:gif|png)(?:$|\?))/i;
 
 function isPlaceholderSource(src: string | null): boolean {
   if (!src) return true;
   const normalized = src.trim();
   if (!normalized) return true;
   if (PLACEHOLDER_PATTERN.test(normalized)) return true;
-  return /^data:image\/gif;base64,R0lGODlhAQABA/i.test(normalized);
+  if (/^data:image\/svg\+xml/i.test(normalized)) return true;
+  if (/^data:image\/(?:gif|png|webp);base64,/i.test(normalized) && normalized.length < 220) {
+    return true;
+  }
+  return false;
+}
+
+function hasTextOrElements(element: Element): boolean {
+  if ((element.textContent || '').trim().length > 0) return true;
+  return element.children.length > 0;
+}
+
+export function removeTrackingPixels(container: ParentNode): number {
+  let removed = 0;
+  container.querySelectorAll<HTMLImageElement>('img').forEach(img => {
+    const widthAttr = img.getAttribute('width')?.trim();
+    const heightAttr = img.getAttribute('height')?.trim();
+    const w = widthAttr && /^\d+$/.test(widthAttr) ? Number(widthAttr) : NaN;
+    const h = heightAttr && /^\d+$/.test(heightAttr) ? Number(heightAttr) : NaN;
+    const isOneByOne = !Number.isNaN(w) && !Number.isNaN(h) && w <= 1 && h <= 1;
+
+    const src = img.getAttribute('src')?.trim() || '';
+    const isBeaconUrl = !!src && TRACKING_PIXEL_URL_PATTERN.test(src);
+
+    if (!isOneByOne && !isBeaconUrl) return;
+
+    const parent = img.parentElement;
+    img.remove();
+    removed += 1;
+
+    if (parent && parent.tagName === 'A' && !hasTextOrElements(parent)) {
+      parent.remove();
+    }
+  });
+  return removed;
 }
 
 function firstAttribute(element: Element, attributes: string[]): string | null {

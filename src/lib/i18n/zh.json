@@ -180,7 +180,8 @@
     "refetchFullContent": "重新获取全文",
     "prevImage": "上一张",
     "nextImage": "下一张",
-    "zoomToggle": "切换缩放"
+    "zoomToggle": "切换缩放",
+    "backToTop": "回到顶部"
   },
   "commandPalette": {
     "placeholder": "搜索订阅源、文件夹或快捷命令…",
@@ -273,6 +274,12 @@
     "importProgress": "正在导入 {{completed}} / {{total}}…",
     "selectFile": "选择文件",
     "defaultImport": "使用默认订阅配置",
+    "authorPreset": "作者预设",
+    "importPreset": "导入预设配置",
+    "defaultPresetTitle": "默认订阅配置",
+    "defaultPresetDesc": "基础技术与资讯精选源",
+    "authorPresetDesc": "6 个分类 · 38 个自用精选源",
+    "recommended": "推荐",
     "importedCount": "成功导入：{{count}}",
     "skippedCount": "已存在：{{count}}",
     "failedCount": "失败条目：{{count}}",

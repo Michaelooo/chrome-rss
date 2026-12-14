@@ -14,6 +14,7 @@ import {
   ChevronRight,
   BookOpen,
   RefreshCw,
+  ArrowUp,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ScrollArea } from '@/components/ui/ScrollArea';
@@ -42,6 +43,7 @@ import { emitArticleUpdated, subscribeArticleUpdated } from '@/lib/events/articl
 import { translateArticleWithGoogle } from '@/lib/translation';
 import {
   buildTranslatedDocumentHtml,
+  getCachedArticleDocument,
   getOrBuildArticleDocument,
   hashText,
   invalidateArticleDocumentCache,
@@ -106,8 +108,14 @@ const enhanceCodeBlocks = (
 
     const languageLabel = (() => {
       const codeElement = pre.querySelector('code');
-      const languageMatch = codeElement?.className.match(/language-([\w-]+)/i);
-      return languageMatch?.[1] ? languageMatch[1].toUpperCase() : 'CODE';
+      const classSource = `${codeElement?.className ?? ''} ${pre.className ?? ''}`;
+      const languageMatch = classSource.match(/(?:language|lang)-([\w+-]+)/i);
+      const dataLang =
+        codeElement?.getAttribute('data-lang') ||
+        pre.getAttribute('data-lang') ||
+        pre.getAttribute('data-language');
+      const rawLang = languageMatch?.[1] || dataLang;
+      return rawLang ? rawLang.toUpperCase() : 'CODE';
     })();
 
     const badge = document.createElement('span');
@@ -210,11 +218,38 @@ const enhanceCodeBlocks = (
   };
 };
 
+const INLINE_IMAGE_SRC_PATTERN =
+  /img\.shields\.io|badgen\.net|badge\.fury\.io|coveralls\.io\/repos|codecov\.io\/gh\/.*\/graph\/badge|twemoji|\/emoji\/|res\.wx\.qq\.com\/mpres\/htmledition\/images\/icon/i;
+
+function isObviouslyInlineImage(img: HTMLImageElement): boolean {
+  const widthAttr = Number(img.getAttribute('width'));
+  const heightAttr = Number(img.getAttribute('height'));
+  if ((widthAttr > 0 && widthAttr <= 48) || (heightAttr > 0 && heightAttr <= 48)) {
+    return true;
+  }
+  const src = img.getAttribute('src') || '';
+  if (src && INLINE_IMAGE_SRC_PATTERN.test(src)) {
+    return true;
+  }
+  return img.closest('h1, h2, h3, h4, h5, h6, code, pre, kbd') !== null;
+}
+
+function isSmallNaturalImage(img: HTMLImageElement): boolean {
+  const { naturalWidth, naturalHeight } = img;
+  if (naturalWidth <= 0 || naturalHeight <= 0) return false;
+  return (
+    (naturalWidth <= 64 && naturalHeight <= 64) ||
+    (naturalHeight <= 32 && naturalWidth <= 200)
+  );
+}
+
 export const ArticleReader: React.FC = () => {
   const { t } = useTranslation();
   const { uiState, settings, feeds, updateSettings, setUIState, updateFeedLocal } = useAppStore();
 
   const [article, setArticle] = useState<Article | null>(null);
+  const [isLoadingDocument, setIsLoadingDocument] = useState(false);
+  const [isScrolledPastHeader, setIsScrolledPastHeader] = useState(false);
   const [lightboxImages, setLightboxImages] = useState<LightboxImage[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [isTranslating, setIsTranslating] = useState(false);
@@ -244,59 +279,71 @@ export const ArticleReader: React.FC = () => {
   const loadArticle = useCallback(
     async (id: string) => {
       const seq = ++loadSeqRef.current;
-      const loadedArticle = await db.articles.get(id);
-      if (seq !== loadSeqRef.current) return;
-      if (!loadedArticle) {
-        setArticle(null);
-        return;
-      }
-
-      setArticle(loadedArticle);
-      setTranslationError(null);
-      setIsTranslating(false);
-
-      const [document, storedArtifacts, titleHash] = await Promise.all([
-        getOrBuildArticleDocument(loadedArticle),
-        getArticleArtifacts(id),
-        hashText(loadedArticle.title.trim()),
-      ]);
-      if (seq !== loadSeqRef.current) return;
-
-      const currentSettings = useAppStore.getState().settings;
-      const targetLanguage = currentSettings?.translationTargetLanguage?.trim() || 'zh-CN';
-      const validArtifacts = storedArtifacts.filter(artifact => {
-        if (artifact.kind === 'title-translation') {
-          return artifact.titleHash === titleHash && artifact.targetLanguage === targetLanguage;
+      setIsLoadingDocument(true);
+      try {
+        const loadedArticle = await db.articles.get(id);
+        if (seq !== loadSeqRef.current) return;
+        if (!loadedArticle) {
+          setArticle(null);
+          return;
         }
-        if (!document || artifact.contentHash !== document.contentHash) return false;
-        if (artifact.kind === 'body-translation') {
-          const provider = currentSettings?.bodyTranslationProvider ?? 'ai';
-          const modelMatches =
-            provider === 'google'
-              ? artifact.model === 'google-translate'
-              : !!currentSettings &&
-                isArtifactFromConfiguredProvider(
-                  artifact,
-                  getConfiguredAIProviders(currentSettings)
-                );
-          return (
-            artifact.titleHash === titleHash &&
-            artifact.targetLanguage === targetLanguage &&
-            artifact.provider === provider &&
-            modelMatches
-          );
-        }
-        return true;
-      });
 
-      setArticleDocument(document);
-      setArtifacts(validArtifacts);
-      if (
-        !validArtifacts.some(
-          artifact => artifact.kind === 'body-translation' && artifact.status === 'completed'
-        )
-      ) {
-        setTranslationView('original');
+        setArticle(loadedArticle);
+        setTranslationError(null);
+        setIsTranslating(false);
+
+        const memoryHit = getCachedArticleDocument(loadedArticle);
+        if (memoryHit) {
+          setArticleDocument(memoryHit);
+        }
+
+        const [document, storedArtifacts, titleHash] = await Promise.all([
+          memoryHit ? Promise.resolve(memoryHit) : getOrBuildArticleDocument(loadedArticle),
+          getArticleArtifacts(id),
+          hashText(loadedArticle.title.trim()),
+        ]);
+        if (seq !== loadSeqRef.current) return;
+
+        const currentSettings = useAppStore.getState().settings;
+        const targetLanguage = currentSettings?.translationTargetLanguage?.trim() || 'zh-CN';
+        const validArtifacts = storedArtifacts.filter(artifact => {
+          if (artifact.kind === 'title-translation') {
+            return artifact.titleHash === titleHash && artifact.targetLanguage === targetLanguage;
+          }
+          if (!document || artifact.contentHash !== document.contentHash) return false;
+          if (artifact.kind === 'body-translation') {
+            const provider = currentSettings?.bodyTranslationProvider ?? 'ai';
+            const modelMatches =
+              provider === 'google'
+                ? artifact.model === 'google-translate'
+                : !!currentSettings &&
+                  isArtifactFromConfiguredProvider(
+                    artifact,
+                    getConfiguredAIProviders(currentSettings)
+                  );
+            return (
+              artifact.titleHash === titleHash &&
+              artifact.targetLanguage === targetLanguage &&
+              artifact.provider === provider &&
+              modelMatches
+            );
+          }
+          return true;
+        });
+
+        setArticleDocument(document);
+        setArtifacts(validArtifacts);
+        if (
+          !validArtifacts.some(
+            artifact => artifact.kind === 'body-translation' && artifact.status === 'completed'
+          )
+        ) {
+          setTranslationView('original');
+        }
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setIsLoadingDocument(false);
+        }
       }
     },
     []
@@ -310,6 +357,7 @@ export const ArticleReader: React.FC = () => {
     if (progressBarRef.current) {
       progressBarRef.current.style.transform = 'scaleX(0)';
     }
+    setIsScrolledPastHeader(false);
     setTranslationError(null);
     setIsTranslating(false);
     setSummaryError(null);
@@ -327,6 +375,7 @@ export const ArticleReader: React.FC = () => {
       void loadArticle(uiState.selectedArticleId);
     } else {
       loadSeqRef.current += 1;
+      setIsLoadingDocument(false);
       setArticle(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -355,6 +404,8 @@ export const ArticleReader: React.FC = () => {
       if (progressBarRef.current) {
         progressBarRef.current.style.transform = `scaleX(${ratio})`;
       }
+      const passed = viewport.scrollTop > 160;
+      setIsScrolledPastHeader(prev => (prev === passed ? prev : passed));
       if (tocHeadings.length >= 3 && contentRef.current) {
         const containerTop = viewport.getBoundingClientRect().top + 80;
         let currentId: string | undefined;
@@ -669,8 +720,31 @@ export const ArticleReader: React.FC = () => {
     if (!container) return;
 
     const anchors = Array.from(container.querySelectorAll<HTMLAnchorElement>('a'));
+    const anchorClickHandlers = new Map<HTMLAnchorElement, (event: MouseEvent) => void>();
     anchors.forEach(anchor => {
-      if (openLinksInNewTab) {
+      const rawHref = anchor.getAttribute('href')?.trim() || '';
+      if (rawHref.startsWith('#')) {
+        anchor.removeAttribute('target');
+        anchor.removeAttribute('rel');
+        const onAnchorClick = (event: MouseEvent) => {
+          event.preventDefault();
+          const targetId = rawHref.slice(1);
+          if (!targetId) return;
+          let decodedId = targetId;
+          try {
+            decodedId = decodeURIComponent(targetId);
+          } catch {
+            // ignore malformed URI component
+          }
+          const escaped = CSS.escape(decodedId);
+          const target =
+            container.querySelector<HTMLElement>(`[id="${escaped}"]`) ||
+            container.querySelector<HTMLElement>(`[name="${escaped}"]`);
+          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        };
+        anchorClickHandlers.set(anchor, onAnchorClick);
+        anchor.addEventListener('click', onAnchorClick);
+      } else if (openLinksInNewTab) {
         anchor.setAttribute('target', '_blank');
         anchor.setAttribute('rel', 'noopener noreferrer');
       } else {
@@ -679,27 +753,46 @@ export const ArticleReader: React.FC = () => {
       anchor.classList.add('article-link');
     });
 
-    // Extract TOC headings & assign deterministic anchor IDs
+    // Extract TOC headings & assign deduplicated deterministic anchor IDs
     const headingEls = Array.from(container.querySelectorAll<HTMLElement>('h1, h2, h3'));
     const headings: TocHeading[] = [];
+    const usedIds = new Set<string>();
     headingEls.forEach((el, index) => {
       const text = (el.textContent || '').trim();
       if (!text) return;
-      const id = el.id || `article-heading-${index}`;
-      el.id = id;
+      const baseId = el.id?.trim() || `article-heading-${index}`;
+      let uniqueId = baseId;
+      let suffix = 2;
+      while (usedIds.has(uniqueId)) {
+        uniqueId = `${baseId}-${suffix}`;
+        suffix += 1;
+      }
+      usedIds.add(uniqueId);
+      el.id = uniqueId;
       const level = el.tagName === 'H1' ? 1 : el.tagName === 'H2' ? 2 : 3;
-      headings.push({ id, text, level });
+      headings.push({ id: uniqueId, text, level });
     });
     setTocHeadings(headings);
     setActiveHeadingId(headings[0]?.id);
 
-    // Gallery lightbox & referer fallback
+    // Gallery lightbox, inline image classification, LCP priority & referer fallback
     const images = Array.from(container.querySelectorAll<HTMLImageElement>('img'));
-    const gallery: LightboxImage[] = images.map(img => ({
-      src: img.currentSrc || img.getAttribute('src') || img.src,
-      alt: img.alt || undefined,
-    }));
-    setLightboxImages(gallery);
+
+    const openLightboxForImage = (targetImage: HTMLImageElement) => {
+      const contentImgs = Array.from(
+        container.querySelectorAll<HTMLImageElement>(
+          'img.article-image:not(.article-image-inline):not(.article-image-failed)'
+        )
+      );
+      const gallery: LightboxImage[] = contentImgs.map(img => ({
+        src: img.currentSrc || img.getAttribute('src') || img.src,
+        alt: img.alt || undefined,
+      }));
+      const idx = contentImgs.indexOf(targetImage);
+      if (idx === -1) return;
+      setLightboxImages(gallery);
+      setLightboxIndex(idx);
+    };
 
     const handleImageError = async (event: Event) => {
       const target = event.currentTarget as HTMLImageElement;
@@ -727,26 +820,81 @@ export const ArticleReader: React.FC = () => {
 
     const imageClickHandlers = new Map<HTMLImageElement, (event: Event) => void>();
     const imageKeyHandlers = new Map<HTMLImageElement, (event: KeyboardEvent) => void>();
+    const imageLoadHandlers = new Map<HTMLImageElement, () => void>();
 
-    images.forEach((image, idx) => {
-      image.classList.add('article-image');
-      image.setAttribute('loading', 'lazy');
+    const downgradeToInlineImage = (image: HTMLImageElement) => {
+      image.classList.remove('article-image');
+      image.classList.add('article-image-inline');
+      image.removeAttribute('role');
+      image.removeAttribute('tabindex');
+      const onClick = imageClickHandlers.get(image);
+      const onKeyDown = imageKeyHandlers.get(image);
+      if (onClick) {
+        image.removeEventListener('click', onClick);
+        imageClickHandlers.delete(image);
+      }
+      if (onKeyDown) {
+        image.removeEventListener('keydown', onKeyDown);
+        imageKeyHandlers.delete(image);
+      }
+    };
+
+    let contentImageIndex = 0;
+    images.forEach(image => {
       image.setAttribute('decoding', 'async');
+
+      if (isObviouslyInlineImage(image)) {
+        image.classList.remove('article-image');
+        image.classList.add('article-image-inline');
+        image.removeAttribute('role');
+        image.removeAttribute('tabindex');
+        return;
+      }
+
+      if (contentImageIndex === 0) {
+        // Elevate LCP candidate image priority; never combine fetchpriority="high" with loading="lazy"
+        image.setAttribute('fetchpriority', 'high');
+        image.removeAttribute('loading');
+      } else {
+        image.setAttribute('loading', 'lazy');
+        image.removeAttribute('fetchpriority');
+      }
+      contentImageIndex += 1;
+
+      image.classList.remove('article-image-inline');
+      image.classList.add('article-image');
       image.setAttribute('role', 'button');
       image.setAttribute('tabindex', '0');
 
-      const onClick = () => setLightboxIndex(idx);
+      const onClick = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openLightboxForImage(image);
+      };
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          setLightboxIndex(idx);
+          event.stopPropagation();
+          openLightboxForImage(image);
         }
       };
+      const onLoad = () => {
+        if (isSmallNaturalImage(image)) {
+          downgradeToInlineImage(image);
+        }
+      };
+
       imageClickHandlers.set(image, onClick);
       imageKeyHandlers.set(image, onKeyDown);
+      imageLoadHandlers.set(image, onLoad);
       image.addEventListener('click', onClick);
       image.addEventListener('keydown', onKeyDown);
+      image.addEventListener('load', onLoad);
       image.addEventListener('error', handleImageError);
+
+      if (image.complete && image.naturalWidth > 0 && isSmallNaturalImage(image)) {
+        downgradeToInlineImage(image);
+      }
     });
 
     const videos = Array.from(container.querySelectorAll<HTMLVideoElement>('video'));
@@ -779,11 +927,17 @@ export const ArticleReader: React.FC = () => {
     mathElements.forEach(el => el.classList.add('article-math'));
 
     return () => {
+      anchors.forEach(anchor => {
+        const onAnchorClick = anchorClickHandlers.get(anchor);
+        if (onAnchorClick) anchor.removeEventListener('click', onAnchorClick);
+      });
       images.forEach(image => {
         const onClick = imageClickHandlers.get(image);
         const onKeyDown = imageKeyHandlers.get(image);
+        const onLoad = imageLoadHandlers.get(image);
         if (onClick) image.removeEventListener('click', onClick);
         if (onKeyDown) image.removeEventListener('keydown', onKeyDown);
+        if (onLoad) image.removeEventListener('load', onLoad);
         image.removeEventListener('error', handleImageError);
       });
       cleanupCodeBlocks();
@@ -955,17 +1109,26 @@ export const ArticleReader: React.FC = () => {
             </div>
           )}
 
-          {currentFeed && (
-            <div className="min-w-0 flex items-center gap-1.5 text-xs text-ink-secondary">
-              {settings?.showFeedIcons !== false && (
+          {isScrolledPastHeader && displayedTitle ? (
+            <div className="min-w-0 flex items-center gap-1.5 text-xs text-ink-primary">
+              {currentFeed && settings?.showFeedIcons !== false && (
                 <FeedIcon favicon={currentFeed.favicon} title={currentFeed.title} size="xs" />
               )}
-              <span className="truncate max-w-[180px] font-medium">{currentFeed.title}</span>
-              <span className="text-ink-muted">·</span>
-              <span className="tabular-nums flex-shrink-0 text-ink-muted">
-                {t('articleReader.readingTime', { minutes: readingMinutes })}
-              </span>
+              <span className="truncate font-medium">{displayedTitle}</span>
             </div>
+          ) : (
+            currentFeed && (
+              <div className="min-w-0 flex items-center gap-1.5 text-xs text-ink-secondary">
+                {settings?.showFeedIcons !== false && (
+                  <FeedIcon favicon={currentFeed.favicon} title={currentFeed.title} size="xs" />
+                )}
+                <span className="truncate max-w-[180px] font-medium">{currentFeed.title}</span>
+                <span className="text-ink-muted">·</span>
+                <span className="tabular-nums flex-shrink-0 text-ink-muted">
+                  {t('articleReader.readingTime', { minutes: readingMinutes })}
+                </span>
+              </div>
+            )
           )}
         </div>
 
@@ -1313,6 +1476,13 @@ export const ArticleReader: React.FC = () => {
                 className={cn('article-content', fontFamilyClass, fontSizeClass)}
                 dangerouslySetInnerHTML={{ __html: activeHtml }}
               />
+            ) : isLoadingDocument ? (
+              <div className="space-y-3 py-2" aria-busy="true">
+                <div className="h-4 w-5/6 rounded skeleton-shimmer" />
+                <div className="h-4 w-full rounded skeleton-shimmer" />
+                <div className="h-4 w-11/12 rounded skeleton-shimmer" />
+                <div className="h-4 w-3/4 rounded skeleton-shimmer" />
+              </div>
             ) : (
               <p className="text-sm text-ink-muted">{t('articleReader.noContent')}</p>
             )}
@@ -1383,6 +1553,24 @@ export const ArticleReader: React.FC = () => {
           />
         )}
       </div>
+
+      {/* Floating Back-to-Top button */}
+      <button
+        type="button"
+        onClick={() => viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+        title={t('articleReader.backToTop')}
+        aria-label={t('articleReader.backToTop')}
+        aria-hidden={!isScrolledPastHeader}
+        tabIndex={isScrolledPastHeader ? 0 : -1}
+        className={cn(
+          'absolute bottom-6 right-6 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full border border-hairline-strong bg-surface-elevated/90 text-ink-secondary shadow-md backdrop-blur transition-all duration-200 hover:bg-surface-hover hover:text-ink-primary',
+          isScrolledPastHeader
+            ? 'opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 translate-y-2 pointer-events-none'
+        )}
+      >
+        <ArrowUp className="h-4 w-4" />
+      </button>
 
       <ImageLightbox
         images={lightboxImages}

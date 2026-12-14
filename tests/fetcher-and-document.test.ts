@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseOpmlWithStructure } from '../src/lib/opml';
 import { addFeed, db, updateSettings } from '../src/lib/storage/db';
 import { FeedFetcher } from '../src/lib/fetcher/feed-fetcher';
 import { fetchFullContent } from '../src/lib/fetcher/full-content-fetcher';
@@ -241,5 +244,30 @@ describe('HelloGitHub periodical full-content extraction', () => {
     const extracted = await fetchFullContent('https://hellogithub.com/periodical/volume/999');
     expect(extracted).toContain('Fallback Article');
     expect(extracted).not.toContain('data-hg-volume');
+  });
+});
+
+describe('Built-in OPML subscription presets', () => {
+  it('replaces broken jiqizhixin RSS in default-subscriptions.opml and parses author-subscriptions.opml cleanly', () => {
+    const defaultOpml = readFileSync(resolve(process.cwd(), 'public/default-subscriptions.opml'), 'utf8');
+    const defaultParsed = parseOpmlWithStructure(defaultOpml);
+    const defaultUrls = defaultParsed.folders.flatMap(f => f.feeds.map(feed => feed.xmlUrl));
+    expect(defaultUrls).toContain('https://plink.anyfeeder.com/weixin/almosthuman2014');
+    expect(defaultUrls).not.toContain('https://www.jiqizhixin.com/rss');
+
+    const authorOpml = readFileSync(resolve(process.cwd(), 'public/author-subscriptions.opml'), 'utf8');
+    const authorParsed = parseOpmlWithStructure(authorOpml);
+    expect(authorParsed.folders.map(f => f.name)).toEqual([
+      'AI 资讯',
+      '前端技术',
+      '技术团队/大厂',
+      '个人博客',
+      '综合技术/社区',
+      '潜水的老登',
+    ]);
+    const totalAuthorFeeds =
+      authorParsed.rootFeeds.length +
+      authorParsed.folders.reduce((sum, folder) => sum + folder.feeds.length, 0);
+    expect(totalAuthorFeeds).toBe(38);
   });
 });

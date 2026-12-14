@@ -9,7 +9,7 @@
     
     <!-- AI 资讯 -->
     <outline text="AI 资讯">
-      <outline type="rss" text="机器之心" title="机器之心" xmlUrl="https://www.jiqizhixin.com/rss" htmlUrl="https://www.jiqizhixin.com/" description="机器之心" />
+      <outline type="rss" text="机器之心" title="机器之心" xmlUrl="https://plink.anyfeeder.com/weixin/almosthuman2014" htmlUrl="http://weixin.sogou.com/weixin?type=1&amp;s_from=input&amp;query=%E6%9C%BA%E5%99%A8%E4%B9%8B%E5%BF%83" description="专业的人工智能媒体和产业服务平台" />
       <outline type="rss" text="量子位" title="量子位" xmlUrl="https://www.qbitai.com/feed" htmlUrl="https://www.qbitai.com" description="追踪人工智能新趋势，报道科技行业新突破" />
       <outline type="rss" text="微软研究院AI头条" title="微软研究院AI头条" xmlUrl="https://plink.anyfeeder.com/weixin/MSRAsia" htmlUrl="http://weixin.sogou.com/weixin?type=1&amp;s_from=input&amp;query=%E5%BE%AE%E8%BD%AF%E7%A0%94%E7%A9%B6%E9%99%A2AI%E5%A4%B4%E6%9D%A1" description="专注科研18年，盛产黑科技" />
       <outline type="rss" text="三花 AI 快讯" title="三花 AI 快讯" xmlUrl="https://sanhua.himrr.com/daily-news/feed" htmlUrl="https://sanhua.himrr.com" description="一觉醒来看三花，分分钟 Get 全网 AI 动态" />

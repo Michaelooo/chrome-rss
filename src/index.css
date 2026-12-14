@@ -232,7 +232,17 @@ html[data-theme='dark'] {
   }
 
   .article-content img {
-    @apply max-w-full h-auto;
+    max-width: 100%;
+    height: auto !important;
+  }
+
+  .article-content figure {
+    margin: 1.6em 0;
+  }
+
+  .article-content figure .article-image {
+    margin-top: 0;
+    margin-bottom: 0;
   }
 
   .article-content :where(h1, h2, h3, h4) {
@@ -299,7 +309,62 @@ html[data-theme='dark'] {
     background-color: var(--surface-hover);
     color: var(--ink-primary);
     border: 1px solid var(--border-subtle);
+    overflow-wrap: anywhere;
+    word-break: break-word;
     @apply rounded px-1.5 py-0.5 text-[0.88em] font-medium font-mono;
+  }
+
+  .article-content kbd {
+    background-color: var(--surface-rail);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 1px 0 var(--border-strong);
+    @apply rounded px-1.5 py-0.5 text-[0.82em] font-mono;
+  }
+
+  .article-content details {
+    background-color: color-mix(in srgb, var(--surface-rail) 65%, transparent);
+    border: 1px solid var(--border-subtle);
+    @apply my-5 rounded-xl px-4 py-3;
+  }
+
+  .article-content summary {
+    color: var(--ink-primary);
+    @apply cursor-pointer font-medium select-none;
+  }
+
+  .article-content dl {
+    @apply my-5 space-y-2;
+  }
+
+  .article-content dt {
+    color: var(--ink-primary);
+    @apply font-semibold;
+  }
+
+  .article-content dd {
+    color: var(--ink-secondary);
+    @apply pl-4;
+  }
+
+  .article-content mark:not(.article-ai-highlight) {
+    @apply rounded-sm px-1 bg-amber-200/55 dark:bg-amber-400/25 text-inherit;
+  }
+
+  .article-content sup,
+  .article-content sub {
+    font-size: 0.75em;
+    line-height: 0;
+    position: relative;
+    vertical-align: baseline;
+  }
+
+  .article-content sup {
+    top: -0.45em;
+  }
+
+  .article-content sub {
+    bottom: -0.25em;
   }
 
   .article-content blockquote {
@@ -307,6 +372,10 @@ html[data-theme='dark'] {
     background-color: var(--accent-soft);
     color: var(--ink-secondary);
     @apply my-6 rounded-r-lg px-5 py-3.5 italic;
+  }
+
+  .article-content blockquote blockquote {
+    @apply my-3;
   }
 
   .article-content blockquote > p:first-child {
@@ -317,12 +386,28 @@ html[data-theme='dark'] {
     margin-bottom: 0;
   }
 
-  .article-content table {
-    display: block;
+  .article-content .article-table-wrapper {
     overflow-x: auto;
-    border-collapse: collapse;
+    max-inline-size: 100%;
+    margin: 1.5em 0;
     border: 1px solid var(--border-subtle);
-    @apply my-6 w-full rounded-lg text-sm;
+    border-radius: 0.75rem;
+    background-color: var(--surface-paper);
+  }
+
+  .article-content .article-table-wrapper:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .article-content table {
+    display: table;
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin: 0;
+    border: 0;
+    @apply text-sm;
   }
 
   .article-content th {
@@ -331,10 +416,34 @@ html[data-theme='dark'] {
     @apply font-semibold text-left;
   }
 
+  .article-content thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    border-bottom: 1px solid var(--border-strong);
+  }
+
   .article-content th,
   .article-content td {
-    border: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+    font-variant-numeric: tabular-nums;
     @apply px-3.5 py-2.5 align-top;
+  }
+
+  .article-content th:last-child,
+  .article-content td:last-child {
+    border-right: 0;
+  }
+
+  .article-content tbody tr:last-child td,
+  .article-content tbody tr:last-child th {
+    border-bottom: 0;
+  }
+
+  .article-content tbody tr:hover td,
+  .article-content tbody tr:hover th {
+    background-color: color-mix(in srgb, var(--surface-hover) 45%, transparent);
   }
 
   .article-content figcaption {
@@ -345,6 +454,7 @@ html[data-theme='dark'] {
   .article-link,
   .article-content a {
     color: var(--accent);
+    overflow-wrap: anywhere;
     text-decoration: underline;
     text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
     text-underline-offset: 3px;
@@ -367,9 +477,28 @@ html[data-theme='dark'] {
     box-shadow: 0 14px 36px -16px rgba(15, 14, 12, 0.30);
   }
 
+  .article-image-inline {
+    display: inline-block;
+    vertical-align: -0.15em;
+    margin: 0 0.15em;
+    max-height: 1.6em;
+    width: auto;
+    height: auto;
+    border: none;
+    border-radius: 3px;
+    box-shadow: none;
+    cursor: default;
+  }
+
+  .article-image-inline:hover {
+    transform: none;
+    box-shadow: none;
+  }
+
   .article-media,
   .article-embed {
     border: 1px solid var(--border-subtle);
+    max-width: 100%;
     @apply my-6 w-full rounded-xl;
   }
 

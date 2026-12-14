@@ -171,7 +171,9 @@ describe('UI overhaul regressions and interactive features', () => {
       const img = host.querySelector('article img');
       expect(img).toBeTruthy();
       await act(async () => img.click());
-      await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeTruthy());
+      await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeTruthy());
+      const dialog = document.body.querySelector('[role="dialog"]');
+      expect(dialog?.parentElement).toBe(document.body);
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -403,6 +405,148 @@ describe('UI overhaul regressions and interactive features', () => {
       });
       expect(useAppStore.getState().uiState.selectedArticleId).toBe('unread-1');
       expect(host.querySelector('article')?.textContent).toContain('Full unread story content');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('omits empty footer row in default list view when top meta exists and there are no tags or AI summary', async () => {
+    const now = Date.now();
+    await db.articles.bulkAdd([
+      {
+        id: 'compact-row-1',
+        feedId: 'feed-meta-1',
+        title: 'Short Item Without Tags',
+        author: '歸藏',
+        link: 'https://example.test/short',
+        description: '<p>欢迎收看第 200 期 AIGC 周刊</p>',
+        pubDate: now,
+        guid: 'compact-row-1',
+        isRead: false,
+        isStarred: false,
+        createdAt: now,
+      },
+      {
+        id: 'tagged-row-2',
+        feedId: 'feed-meta-1',
+        title: 'Tagged Item',
+        author: '阮一峰',
+        link: 'https://example.test/tagged',
+        description: '<p>带有标签的内容</p>',
+        tags: ['人工智能'],
+        pubDate: now - 1000,
+        guid: 'tagged-row-2',
+        isRead: false,
+        isStarred: false,
+        createdAt: now,
+      },
+    ]);
+
+    useAppStore.getState().setUIState({
+      filterBy: 'all',
+      selectedFeedId: 'feed-meta-1',
+      selectedFolderId: undefined,
+      selectedArticleId: undefined,
+      searchQuery: '',
+      viewMode: 'list',
+      sortBy: 'date-desc',
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<ArticleList />));
+      await vi.waitFor(() => expect(host.textContent).toContain('Short Item Without Tags'));
+
+      const shortHeading = [...host.querySelectorAll('h3')].find(
+        h => h.textContent === 'Short Item Without Tags'
+      );
+      const shortBodyCol = shortHeading?.parentElement;
+      expect(shortBodyCol).toBeTruthy();
+      // Only top meta row, h3, and excerpt p — no extra footer row after excerpt
+      expect(shortBodyCol.lastElementChild?.tagName).toBe('P');
+      expect(shortBodyCol.querySelector('[aria-label="Star"]')).toBeTruthy();
+
+      // Clicking the quick-action star button in the top meta row still toggles star
+      await act(async () => {
+        shortBodyCol.querySelector('[aria-label="Star"]').click();
+      });
+      await vi.waitFor(async () => {
+        expect((await db.articles.get('compact-row-1'))?.isStarred).toBe(true);
+      });
+
+      const taggedHeading = [...host.querySelectorAll('h3')].find(
+        h => h.textContent === 'Tagged Item'
+      );
+      const taggedBodyCol = taggedHeading?.parentElement;
+      expect(taggedBodyCol?.lastElementChild?.tagName).toBe('DIV');
+      expect(taggedBodyCol?.textContent).toContain('人工智能');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('enhances reader images (LCP priority, inline exclusion), internal #anchor links, and deduplicates TOC ids', async () => {
+    const now = Date.now();
+    await db.articles.add({
+      id: 'art-ergo-1',
+      feedId: 'feed-1',
+      title: 'Ergonomics Test',
+      link: 'https://example.test/ergo',
+      content: `
+        <h2 id="sec">Overview</h2>
+        <p><a href="#footnote-1">Jump to footnote</a></p>
+        <p><img src="https://img.shields.io/badge/build-passing-green" alt="badge"></p>
+        <p><img src="https://example.test/icon.png" width="16" height="16" alt="icon"></p>
+        <p><img src="https://example.test/hero.jpg" alt="Hero"></p>
+        <p><img src="https://example.test/second.jpg" alt="Second"></p>
+        <h2 id="sec">Overview</h2>
+        <h2>Summary</h2>
+        <p id="footnote-1">Footnote detail</p>
+      `,
+      pubDate: now,
+      guid: 'art-ergo-1',
+      isRead: false,
+      isStarred: false,
+      createdAt: now,
+    });
+
+    await updateSettings({ autoFetchFullContent: false });
+    const loadedSettings = await import('../src/lib/storage/db').then(m => m.getSettings());
+    useAppStore.setState({ settings: loadedSettings });
+    useAppStore.getState().setUIState({ selectedArticleId: 'art-ergo-1' });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<ArticleReader />));
+      await vi.waitFor(() => expect(host.querySelector('article img.article-image')).toBeTruthy());
+
+      // 1. Inline badge & 16x16 icon get .article-image-inline and are NOT lightbox triggers
+      const inlineImgs = host.querySelectorAll('article img.article-image-inline');
+      expect(inlineImgs).toHaveLength(2);
+      expect(inlineImgs[0].getAttribute('role')).toBeNull();
+
+      // 2. First content image gets fetchpriority="high" without loading="lazy"; second gets loading="lazy"
+      const contentImgs = host.querySelectorAll('article img.article-image');
+      expect(contentImgs).toHaveLength(2);
+      expect(contentImgs[0].getAttribute('fetchpriority')).toBe('high');
+      expect(contentImgs[0].getAttribute('loading')).toBeNull();
+      expect(contentImgs[1].getAttribute('loading')).toBe('lazy');
+      expect(contentImgs[1].getAttribute('fetchpriority')).toBeNull();
+
+      // 3. Internal #anchor link does NOT get target="_blank"
+      const anchor = host.querySelector('article a[href="#footnote-1"]');
+      expect(anchor?.getAttribute('target')).toBeNull();
+
+      // 4. Duplicate heading IDs are deduplicated for TOC
+      const h2s = host.querySelectorAll('article h2');
+      expect(h2s[0].id).toBe('sec');
+      expect(h2s[1].id).toBe('sec-2');
     } finally {
       await act(async () => root.unmount());
       host.remove();

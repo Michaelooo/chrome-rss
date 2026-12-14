@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
@@ -23,6 +23,13 @@ export const ArticleToc: React.FC<ArticleTocProps> = ({
   onClose,
 }) => {
   const { t } = useTranslation();
+  const navRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!activeId || !navRef.current) return;
+    const activeEl = navRef.current.querySelector<HTMLElement>('[data-toc-active="true"]');
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeId]);
 
   if (headings.length < 3) return null;
 
@@ -44,13 +51,14 @@ export const ArticleToc: React.FC<ArticleTocProps> = ({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5 editorial-scroll">
+      <nav ref={navRef} className="flex-1 overflow-y-auto p-2.5 space-y-0.5 editorial-scroll">
         {headings.map(heading => {
           const isActive = heading.id === activeId;
           return (
             <button
               key={heading.id}
               type="button"
+              data-toc-active={isActive ? 'true' : undefined}
               onClick={() => onSelect(heading.id)}
               className={cn(
                 'block w-full rounded-md px-2 py-1.5 text-left text-xs leading-snug transition-colors truncate',

@@ -180,7 +180,8 @@
     "refetchFullContent": "Refresh Full Content",
     "prevImage": "Previous",
     "nextImage": "Next",
-    "zoomToggle": "Toggle zoom"
+    "zoomToggle": "Toggle zoom",
+    "backToTop": "Back to top"
   },
   "commandPalette": {
     "placeholder": "Search feeds, folders, or commands…",
@@ -273,6 +274,12 @@
     "importProgress": "Importing {{completed}} / {{total}}…",
     "selectFile": "Select file",
     "defaultImport": "Use default subscriptions",
+    "authorPreset": "Author Preset",
+    "importPreset": "Import Preset",
+    "defaultPresetTitle": "Default Subscriptions",
+    "defaultPresetDesc": "Curated starter tech & news feeds",
+    "authorPresetDesc": "6 folders · 38 author-curated feeds",
+    "recommended": "Recommended",
     "importedCount": "Imported: {{count}}",
     "skippedCount": "Skipped: {{count}}",
     "failedCount": "Failed: {{count}}",
