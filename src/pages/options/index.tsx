@@ -2,26 +2,27 @@ import { useTheme } from '@/lib/use-theme';
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
-import { getSettings, updateSettings } from '@/lib/storage/db';
+import { getSettings, resetSettings, updateSettings } from '@/lib/storage/db';
 import type { AIProviderSettings, Settings } from '@/types';
 import type { AIBenchmarkCaseResponse, AIBenchmarkCaseResult, AIBenchmarkTask } from '@/types/messages';
 import { median, SUMMARY_BENCHMARK_SAMPLES, TRANSLATION_BENCHMARK_SAMPLES } from '@/lib/ai/benchmark';
 import { swapPrimaryWithFallback } from '@/lib/ai/providers';
-import { ArrowDown, ArrowUp, BookOpen, ExternalLink, Languages, Plus, Rss, Settings as SettingsIcon, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, ExternalLink, FlaskConical, Languages, Plus, Rss, Settings as SettingsIcon, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import i18n, { setStoredLanguage, type AppLanguage } from '@/lib/i18n';
 import { GITHUB_REPO_URL } from '@/lib/utils';
 import '@/index.css';
 
-type SettingsSection = 'general' | 'feeds-storage' | 'reading' | 'translation' | 'ai-services';
+type SettingsSection = 'general' | 'feeds-storage' | 'reading' | 'translation' | 'ai-services' | 'test-lab';
 
 const SETTINGS_SECTIONS = [
-  { id: 'general' as const, label: '通用', description: '语言、主题与通知', icon: SettingsIcon },
-  { id: 'feeds-storage' as const, label: '订阅与存储', description: '更新、全文与文章保留', icon: Rss },
-  { id: 'reading' as const, label: '阅读体验', description: '阅读行为与显示样式', icon: BookOpen },
-  { id: 'translation' as const, label: '翻译与洞察', description: '翻译、重点与质量提示', icon: Languages },
-  { id: 'ai-services' as const, label: 'AI 服务', description: '模型、备用服务与评测', icon: Sparkles },
+  { id: 'general' as const, labelKey: 'settings.navGeneral', descriptionKey: 'settings.navGeneralDesc', icon: SettingsIcon },
+  { id: 'feeds-storage' as const, labelKey: 'settings.navFeedsStorage', descriptionKey: 'settings.navFeedsStorageDesc', icon: Rss },
+  { id: 'reading' as const, labelKey: 'settings.navReading', descriptionKey: 'settings.navReadingDesc', icon: BookOpen },
+  { id: 'translation' as const, labelKey: 'settings.navTranslation', descriptionKey: 'settings.navTranslationDesc', icon: Languages },
+  { id: 'ai-services' as const, labelKey: 'settings.navAiServices', descriptionKey: 'settings.navAiServicesDesc', icon: Sparkles },
+  { id: 'test-lab' as const, labelKey: 'settings.navTestLab', descriptionKey: 'settings.navTestLabDesc', icon: FlaskConical },
 ];
 
 const HASH_TO_SECTION: Record<string, SettingsSection> = {
@@ -31,6 +32,7 @@ const HASH_TO_SECTION: Record<string, SettingsSection> = {
   '#translation': 'translation',
   '#translation-settings': 'translation',
   '#ai-services': 'ai-services',
+  '#test-lab': 'test-lab',
 };
 
 const Options: React.FC = () => {
@@ -236,6 +238,21 @@ const Options: React.FC = () => {
     setTimeout(() => setSaved(false), 2000);
   };
 
+  const handleResetDefaults = async () => {
+    if (!window.confirm(t('settings.confirmResetDefaults'))) return;
+    setSaveError(null);
+    try {
+      const defaults = await resetSettings();
+      setSettings(defaults);
+      i18n.changeLanguage(defaults.language);
+      setStoredLanguage(defaults.language);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : '恢复默认设置失败');
+    }
+  };
+
   if (!settings) {
     return <div className="p-8">{t('common.loading')}</div>;
   }
@@ -275,7 +292,7 @@ const Options: React.FC = () => {
                 className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${activeSection === section.id ? 'bg-editorial-accent text-editorial-accent-ink' : 'bg-surface-elevated text-ink-secondary'}`}
               >
                 <Icon className="h-4 w-4" />
-                {section.label}
+                {t(section.labelKey)}
               </button>
             );
           })}
@@ -294,8 +311,8 @@ const Options: React.FC = () => {
                 >
                   <Icon className="mt-0.5 h-5 w-5 shrink-0" />
                   <span>
-                    <span className="block text-sm font-medium">{section.label}</span>
-                    <span className="mt-0.5 block text-xs text-ink-muted">{section.description}</span>
+                    <span className="block text-sm font-medium">{t(section.labelKey)}</span>
+                    <span className="mt-0.5 block text-xs text-ink-muted">{t(section.descriptionKey)}</span>
                   </span>
                 </button>
               );
@@ -305,8 +322,8 @@ const Options: React.FC = () => {
           <div className="min-w-0">
             <div className="rounded-2xl border border-hairline bg-surface-elevated p-5 shadow-sm sm:p-6">
               <div className="mb-6 border-b border-hairline pb-4">
-                <h2 className="font-editorial-serif text-xl font-semibold text-ink-primary">{currentSection.label}</h2>
-                <p className="mt-1 text-sm text-ink-muted">{currentSection.description}</p>
+                <h2 className="font-editorial-serif text-xl font-semibold text-ink-primary">{t(currentSection.labelKey)}</h2>
+                <p className="mt-1 text-sm text-ink-muted">{t(currentSection.descriptionKey)}</p>
               </div>
               <div className="space-y-6">
           {activeSection === 'general' && (
@@ -343,6 +360,7 @@ const Options: React.FC = () => {
               <option value="light">{t('settings.themeLight')}</option>
               <option value="sepia">{t('settings.themeSepia')}</option>
               <option value="dark">{t('settings.themeDark')}</option>
+              <option value="classic">{t('settings.themeClassic')}</option>
               <option value="auto">{t('settings.themeAuto')}</option>
             </select>
           </div>
@@ -444,7 +462,7 @@ const Options: React.FC = () => {
             </div>
             <input
               type="checkbox"
-              checked={settings.autoFetchFullContent ?? true}
+              checked={settings.autoFetchFullContent ?? false}
               onChange={(e) =>
                 setSettings({ ...settings, autoFetchFullContent: e.target.checked })
               }
@@ -700,7 +718,172 @@ const Options: React.FC = () => {
                 </select>
               </div>
             </div>
+            <div className="mt-8 border-t border-hairline pt-6 space-y-4">
+              <h3 className="text-base font-semibold text-ink-primary">
+                {t('settings.popupStyle')}
+              </h3>
+              <div>
+                <label className="block text-sm font-medium text-ink-secondary mb-2">
+                  {t('settings.popupUnreadMode')}
+                </label>
+                <select
+                  value={settings.popupUnreadMode ?? 'all'}
+                  onChange={e =>
+                    setSettings({
+                      ...settings,
+                      popupUnreadMode: e.target.value as 'all' | 'time' | 'count',
+                    })
+                  }
+                  className="w-full rounded-lg border border-hairline-strong bg-surface-paper px-3 py-2 text-ink-primary"
+                >
+                  <option value="all">{t('settings.popupUnreadModeAll')}</option>
+                  <option value="time">
+                    {t('settings.popupUnreadModeTime', {
+                      days: settings.popupRecentDays ?? 7,
+                    })}
+                  </option>
+                  <option value="count">
+                    {t('settings.popupUnreadModeCount', {
+                      count: settings.popupRecentCount ?? 50,
+                    })}
+                  </option>
+                </select>
+                <p className="mt-1 text-xs text-ink-muted">
+                  {t('settings.popupUnreadModeDesc', {
+                    days: settings.popupRecentDays ?? 7,
+                    count: settings.popupRecentCount ?? 50,
+                  })}
+                </p>
+              </div>
+              {settings.popupUnreadMode === 'count' && (
+                <div>
+                  <label className="block text-sm font-medium text-ink-secondary mb-2">
+                    {t('settings.popupRecentCount')}
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    value={settings.popupRecentCount ?? 50}
+                    onChange={e =>
+                      setSettings({
+                        ...settings,
+                        popupRecentCount: Math.max(1, parseInt(e.target.value, 10) || 1),
+                      })
+                    }
+                  />
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {t('settings.popupRecentCountDesc')}
+                  </p>
+                </div>
+              )}
+              {settings.popupUnreadMode === 'time' && (
+                <div>
+                  <label className="block text-sm font-medium text-ink-secondary mb-2">
+                    {t('settings.popupRecentDays')}
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    value={settings.popupRecentDays ?? 7}
+                    onChange={e =>
+                      setSettings({
+                        ...settings,
+                        popupRecentDays: Math.max(1, parseInt(e.target.value, 10) || 1),
+                      })
+                    }
+                  />
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {t('settings.popupRecentDaysDesc')}
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
+          )}
+
+          {activeSection === 'test-lab' && (
+            <div className="space-y-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-sm font-medium text-ink-secondary">
+                    {t('settings.testLabSidebarTree')}
+                  </label>
+                  <p className="text-xs text-ink-muted">
+                    {t('settings.testLabSidebarTreeDesc')}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.experimentalSidebarTree ?? false}
+                  onChange={e => {
+                    const checked = e.target.checked;
+                    setSettings({ ...settings, experimentalSidebarTree: checked });
+                    void updateSettings({ experimentalSidebarTree: checked });
+                  }}
+                  className="w-4 h-4"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-sm font-medium text-ink-secondary">
+                    {t('settings.testLabContextColors')}
+                  </label>
+                  <p className="text-xs text-ink-muted">
+                    {t('settings.testLabContextColorsDesc')}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.experimentalSidebarColors ?? false}
+                  onChange={e => {
+                    const checked = e.target.checked;
+                    setSettings({ ...settings, experimentalSidebarColors: checked });
+                    void updateSettings({ experimentalSidebarColors: checked });
+                  }}
+                  className="w-4 h-4"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-sm font-medium text-ink-secondary">
+                    {t('settings.testLabDownloads')}
+                  </label>
+                  <p className="text-xs text-ink-muted">
+                    {t('settings.testLabDownloadsDesc')}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.experimentalDownloads ?? false}
+                  onChange={e => {
+                    const checked = e.target.checked;
+                    setSettings({ ...settings, experimentalDownloads: checked });
+                    void updateSettings({ experimentalDownloads: checked });
+                  }}
+                  className="w-4 h-4"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-sm font-medium text-ink-secondary">
+                    {t('settings.disableDailyDigest')}
+                  </label>
+                  <p className="text-xs text-ink-muted">
+                    {t('settings.disableDailyDigestDesc')}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.disableDailyDigest ?? false}
+                  onChange={e => {
+                    const checked = e.target.checked;
+                    setSettings({ ...settings, disableDailyDigest: checked });
+                    void updateSettings({ disableDailyDigest: checked });
+                  }}
+                  className="w-4 h-4"
+                />
+              </div>
+            </div>
           )}
 
           {activeSection === 'translation' && (
@@ -1098,7 +1281,14 @@ const Options: React.FC = () => {
               {saveError && (
                 <p className="mb-3 text-sm text-red-600 dark:text-red-400">{saveError}</p>
               )}
-              <div className="flex justify-end">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  variant="outline"
+                  onClick={() => void handleResetDefaults()}
+                  className="w-full sm:w-auto"
+                >
+                  {t('settings.resetDefaults')}
+                </Button>
                 <Button onClick={handleSave} className="w-full sm:w-auto sm:min-w-40">
                   {saved ? t('common.saved') : t('common.save')}
                 </Button>

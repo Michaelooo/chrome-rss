@@ -8,12 +8,17 @@ import { Input } from '@/components/ui/Input';
 import { showToast } from '@/components/ui/Toast';
 import {
   addFolder,
+  getAllFolders,
   getAllFeeds,
   getFeedByUrl,
-  getRootFolders,
 } from '@/lib/storage/db';
 import { feedFetcher } from '@/lib/fetcher/feed-fetcher';
-import { parseOpmlWithStructure, generateOpml, type OpmlFeedEntry } from '@/lib/opml';
+import {
+  parseOpmlWithStructure,
+  generateOpml,
+  type OpmlFeedEntry,
+  type OpmlFolder,
+} from '@/lib/opml';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
 import { getLocalDateString } from '@/lib/utils';
 
@@ -51,34 +56,69 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
 
   const runImport = async (text: string): Promise<ImportStats> => {
     const result = parseOpmlWithStructure(text);
-    const totalFeeds =
-      result.rootFeeds.length + result.folders.reduce((s, f) => s + f.feeds.length, 0);
+    const countFolderFeeds = (folders: typeof result.rootFolders): number =>
+      folders.reduce(
+        (sum, folder) => sum + folder.feeds.length + countFolderFeeds(folder.children),
+        0
+      );
+    const totalFeeds = result.rootFeeds.length + countFolderFeeds(result.rootFolders);
     if (totalFeeds === 0) {
       throw new Error(t('importExport.noValidFeeds'));
     }
 
-    // Reuse existing folders with matching names instead of creating duplicates
-    const existingFolders = await getRootFolders();
+    // 按「父级 + 名称」复用已有文件夹，嵌套层级不会因为同名而被压平
+    const existingFolders = await getAllFolders();
     const folderByName = new Map(
-      existingFolders.map(folder => [folder.name.trim().toLowerCase(), folder.id])
+      existingFolders.map(folder => [
+        `${folder.parentId ?? 'root'}\u0000${folder.name.trim().toLowerCase()}`,
+        folder.id,
+      ])
     );
-    let nextOrder = existingFolders.length;
+    const siblingOrder = new Map<string, number>();
+    for (const folder of existingFolders) {
+      const key = folder.parentId ?? 'root';
+      siblingOrder.set(key, Math.max(siblingOrder.get(key) ?? 0, (folder.order ?? 0) + 1));
+    }
 
     const tasks: Array<{ entry: OpmlFeedEntry; folderId?: string }> = [];
-    for (const folder of result.folders) {
-      const key = folder.name.trim().toLowerCase();
-      let folderId = folderByName.get(key);
-      if (!folderId) {
-        folderId = await addFolder({
-          name: folder.name.trim(),
-          order: nextOrder++,
-          isExpanded: true,
-        });
-        folderByName.set(key, folderId);
+
+    const ensureFolder = async (
+      folder: OpmlFolder,
+      parentId?: string
+    ): Promise<string> => {
+      const key = `${parentId ?? 'root'}\u0000${folder.name.trim().toLowerCase()}`;
+      const existingId = folderByName.get(key);
+      if (existingId) {
+        for (const entry of folder.feeds) {
+          tasks.push({ entry, folderId: existingId });
+        }
+        for (const child of folder.children) {
+          await ensureFolder(child, existingId);
+        }
+        return existingId;
       }
+
+      const orderKey = parentId ?? 'root';
+      const order = siblingOrder.get(orderKey) ?? 0;
+      siblingOrder.set(orderKey, order + 1);
+      const folderId = await addFolder({
+        name: folder.name.trim(),
+        parentId,
+        order,
+        isExpanded: true,
+      });
+      folderByName.set(key, folderId);
       for (const entry of folder.feeds) {
         tasks.push({ entry, folderId });
       }
+      for (const child of folder.children) {
+        await ensureFolder(child, folderId);
+      }
+      return folderId;
+    };
+
+    for (const folder of result.rootFolders) {
+      await ensureFolder(folder);
     }
     for (const entry of result.rootFeeds) {
       tasks.push({ entry });
@@ -189,7 +229,7 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
     setExportError(null);
 
     try {
-      const [feeds, folders] = await Promise.all([getAllFeeds(), getRootFolders()]);
+      const [feeds, folders] = await Promise.all([getAllFeeds(), getAllFolders()]);
       if (feeds.length === 0) {
         throw new Error(t('importExport.noFeedsToExport'));
       }

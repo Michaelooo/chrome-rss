@@ -14,6 +14,18 @@ import type {
   SortBy,
 } from '@/types';
 import { extractExcerpt, getStartOfLocalDay } from '@/lib/utils';
+import {
+  POPUP_RECENT_SCAN_ARTICLES,
+  POPUP_RECENT_TIME_WINDOW_DAYS,
+  filterPopupUnreadCandidates,
+  type PopupUnreadMode,
+} from './popup-unread';
+
+export {
+  POPUP_RECENT_SCAN_ARTICLES,
+  POPUP_RECENT_TIME_WINDOW_DAYS,
+  type PopupUnreadMode,
+} from './popup-unread';
 
 export class RSSDatabase extends Dexie {
   feeds!: Table<Feed, string>;
@@ -73,6 +85,17 @@ export class RSSDatabase extends Dexie {
         }
       });
     });
+    // v11：默认全文抓取改为关闭。历史设置里可能存着 true，这里一次性关掉；
+    // 之后用户仍可在设置/单源里重新开启。
+    this.version(11).stores({}).upgrade(async (transaction) => {
+      await upgradeSettings(transaction);
+      await transaction
+        .table('settings')
+        .toCollection()
+        .modify((settings: { autoFetchFullContent?: boolean }) => {
+          settings.autoFetchFullContent = false;
+        });
+    });
   }
 }
 
@@ -105,6 +128,7 @@ const defaultSettings = {
   bodyTranslationProvider: 'ai' as const,
   defaultTranslationView: 'original' as const,
   enableAI: false,
+  disableDailyDigest: false,
   aiApiEndpoint: 'https://api.openai.com/v1',
   aiApiKey: '',
   aiModel: 'gpt-4o-2024-11-20',
@@ -117,7 +141,13 @@ const defaultSettings = {
   aiAutoAnalyzeOnOpen: false,
   showAttentionHighlights: true,
   showArticleQuality: true,
-  autoFetchFullContent: true,
+  autoFetchFullContent: false,
+  popupUnreadMode: 'all' as const,
+  popupRecentCount: POPUP_RECENT_SCAN_ARTICLES,
+  popupRecentDays: POPUP_RECENT_TIME_WINDOW_DAYS,
+  experimentalSidebarTree: false,
+  experimentalDownloads: false,
+  experimentalSidebarColors: false,
   articleTitleLines: 1 as const,
   articleExcerptLines: 2 as const,
 };
@@ -177,6 +207,28 @@ export function normalizeSettings(partial: Partial<Settings>): Settings {
       : defaultSettings.aiPrimaryProviderName,
     aiFallbackProviders: normalizeAIProviderSettings(partial.aiFallbackProviders, primaryId),
     aiAutoDigest: partial.aiAutoDigest ?? defaultSettings.aiAutoDigest,
+    popupUnreadMode:
+      partial.popupUnreadMode === 'all' ||
+      partial.popupUnreadMode === 'time' ||
+      partial.popupUnreadMode === 'count'
+        ? partial.popupUnreadMode
+        : defaultSettings.popupUnreadMode,
+    popupRecentCount:
+      typeof partial.popupRecentCount === 'number' &&
+      Number.isFinite(partial.popupRecentCount) &&
+      partial.popupRecentCount > 0
+        ? Math.round(partial.popupRecentCount)
+        : defaultSettings.popupRecentCount,
+    popupRecentDays:
+      typeof partial.popupRecentDays === 'number' &&
+      Number.isFinite(partial.popupRecentDays) &&
+      partial.popupRecentDays > 0
+        ? Math.round(partial.popupRecentDays)
+        : defaultSettings.popupRecentDays,
+    experimentalSidebarTree: partial.experimentalSidebarTree === true,
+    experimentalDownloads: partial.experimentalDownloads === true,
+    experimentalSidebarColors: partial.experimentalSidebarColors === true,
+    disableDailyDigest: partial.disableDailyDigest === true,
   };
 }
 
@@ -186,6 +238,21 @@ export async function initializeSettings(): Promise<void> {
   if (count === 0) {
     await db.settings.add({ ...defaultSettings });
   }
+}
+
+/** 将所有设置恢复为默认值，返回恢复后的设置 */
+export async function resetSettings(): Promise<Settings> {
+  const defaults = normalizeSettings({});
+  const existing = await db.settings.toArray();
+  if (existing.length > 0) {
+    await db.settings.put({
+      ...defaults,
+      id: (existing[0] as Settings & { id: number }).id,
+    } as Settings & { id: number });
+  } else {
+    await db.settings.add(defaults);
+  }
+  return defaults;
 }
 
 // Feed operations
@@ -252,6 +319,23 @@ export async function getFeedsByFolder(folderId?: string): Promise<Feed[]> {
     return db.feeds.filter(feed => feed.folderId == null).toArray();
   }
   return await db.feeds.where('folderId').equals(folderId).toArray();
+}
+
+/** 返回某文件夹及其所有子孙文件夹里的订阅源。 */
+export async function getFeedsByFolderTree(folderId: string): Promise<Feed[]> {
+  const folders = await db.folders.toArray();
+  const folderIds = new Set<string>([folderId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const folder of folders) {
+      if (folder.parentId && folderIds.has(folder.parentId) && !folderIds.has(folder.id)) {
+        folderIds.add(folder.id);
+        grew = true;
+      }
+    }
+  }
+  return db.feeds.filter(feed => !!feed.folderId && folderIds.has(feed.folderId)).toArray();
 }
 
 // Article operations
@@ -375,10 +459,39 @@ export async function getArticlesByFeedIds(
   return collection.reverse().sortBy('pubDate');
 }
 
-export async function getRecentUnreadArticles(limit: number): Promise<Article[]> {
+export async function getPopupUnreadArticles(
+  limit: number,
+  mode: PopupUnreadMode = 'all',
+  recentCount = POPUP_RECENT_SCAN_ARTICLES,
+  recentDays = POPUP_RECENT_TIME_WINDOW_DAYS
+): Promise<Article[]> {
   if (limit <= 0) return [];
-  return db.articles.orderBy('pubDate').reverse()
-    .filter(article => article.isRead === false).limit(limit).toArray();
+
+  const now = Date.now();
+
+  if (mode === 'time') {
+    const cutoff = now - recentDays * 24 * 60 * 60 * 1000;
+    const windowed = await db.articles.where('pubDate').aboveOrEqual(cutoff).toArray();
+    return filterPopupUnreadCandidates(windowed, 'time', now, recentCount, recentDays).slice(0, limit);
+  }
+
+  if (mode === 'count') {
+    // 只扫最近 N 篇，因此需要先按时间取这批再筛未读
+    const recent = await db.articles.orderBy('pubDate').reverse().limit(recentCount).toArray();
+    return filterPopupUnreadCandidates(recent, 'count', now, recentCount).slice(0, limit);
+  }
+
+  return db.articles
+    .orderBy('pubDate')
+    .reverse()
+    .filter(article => article.isRead === false)
+    .limit(limit)
+    .toArray();
+}
+
+/** 兼容旧调用：等价于「全部未读」模式。 */
+export function getRecentUnreadArticles(limit: number): Promise<Article[]> {
+  return getPopupUnreadArticles(limit, 'all');
 }
 
 export interface ArticleQueryScope {
@@ -464,7 +577,7 @@ async function resolveScopeFeedIds(scope: ArticleQueryScope): Promise<string[] |
   if (scope.feedId) return [scope.feedId];
   if (scope.feedIds) return scope.feedIds;
   if (scope.folderId) {
-    const feeds = await getFeedsByFolder(scope.folderId);
+    const feeds = await getFeedsByFolderTree(scope.folderId);
     return feeds.map(feed => feed.id);
   }
   return undefined;
@@ -583,6 +696,27 @@ export async function queryArticles(
 
 export async function getStarredCount(): Promise<number> {
   return db.articles.orderBy('starredAt').count();
+}
+
+/**
+ * 每个订阅源最新一篇文章的发布时间。
+ *
+ * 用 [feedId+pubDate] 复合索引逐个源取最后一条，而不是把全部文章读进内存
+ * 再分组 —— 库里有几十万篇文章时，后者会直接把标签页卡死。
+ */
+export async function getLatestArticleTimes(): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  const feedIds = (await db.feeds.toArray()).map(feed => feed.id);
+
+  for (const feedId of feedIds) {
+    const latest = await db.articles
+      .where('[feedId+pubDate]')
+      .between([feedId, Dexie.minKey], [feedId, Dexie.maxKey])
+      .last();
+    if (latest) result.set(feedId, latest.pubDate);
+  }
+
+  return result;
 }
 
 export async function getTodayCount(): Promise<number> {
@@ -821,12 +955,14 @@ export async function reconcileUnreadCountsOnce(): Promise<boolean> {
 export async function addFolder(folder: Omit<Folder, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {
   const now = Date.now();
   const id = crypto.randomUUID();
+  // 同级末尾序号：嵌套文件夹必须按父级分别统计
   const maxOrder = await db.folders
-    .filter(f => f.parentId == null || f.parentId === undefined)
+    .filter(f => (f.parentId ?? undefined) === (folder.parentId ?? undefined))
     .count();
   await db.folders.add({
     ...folder,
-    parentId: undefined,
+    // 保留调用方传入的 parentId，否则嵌套文件夹会被压平到顶层
+    parentId: folder.parentId ?? undefined,
     order: folder.order ?? maxOrder,
     isExpanded: folder.isExpanded ?? true,
     id,
@@ -844,14 +980,23 @@ export async function updateFolder(id: string, updates: Partial<Folder>): Promis
 }
 
 export async function deleteFolder(id: string): Promise<void> {
+  const folder = await db.folders.get(id);
+  const parentId = folder?.parentId;
+  // 删除父文件夹时，子文件夹和直属订阅源上提到它的父级，避免整棵子树消失
+  await db.folders.where('parentId').equals(id).modify({ parentId });
   await db.folders.delete(id);
-  // Move feeds in this folder to root
-  await db.feeds.where('folderId').equals(id).modify({ folderId: undefined });
+  await db.feeds.where('folderId').equals(id).modify({ folderId: parentId });
+}
+
+/** Returns every folder, including nested ones, ordered by order. */
+export async function getAllFolders(): Promise<Folder[]> {
+  const all = await db.folders.toArray();
+  return all.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 
 /** Returns only root folders (parentId undefined), ordered by order. */
 export async function getRootFolders(): Promise<Folder[]> {
-  const all = await db.folders.toArray();
+  const all = await getAllFolders();
   return all
     .filter(f => f.parentId == null || f.parentId === undefined)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));

@@ -77,6 +77,13 @@ export function rssItemToArticle(
     guid: guidOverride || getArticleGuidFromItem(item),
     isRead: false,
     isStarred: false,
+    enclosures: item.enclosures,
+    magnets: item.magnets,
+    seeders: item.seeders,
+    leechers: item.leechers,
+    infoHash: item.infoHash,
+    category: item.category,
+    size: item.size,
   };
 }
 
@@ -162,7 +169,16 @@ export class FeedFetcher {
     }
   }
 
-  async subscribe(url: string, folderId?: string, fallback?: { title: string; htmlUrl?: string }) {
+  async subscribe(
+    url: string,
+    folderId?: string,
+    fallback?: {
+      title?: string;
+      htmlUrl?: string;
+      fullContentFetch?: boolean;
+      updateInterval?: number;
+    }
+  ) {
     const [rss, favicon] = await Promise.all([
       this.fetchFeed(url),
       this.getFeedFavicon(url),
@@ -172,12 +188,13 @@ export class FeedFetcher {
         url,
         folderId,
         favicon,
-        title: rss.title || fallback?.title || url,
+        title: fallback?.title?.trim() || rss.title || url,
         description: rss.description,
         link: rss.link || fallback?.htmlUrl,
+        fullContentFetch: fallback?.fullContentFetch ?? false,
         etag: rss.etag,
         lastModified: rss.lastModified,
-        updateInterval: 30,
+        updateInterval: fallback?.updateInterval ?? 30,
         lastFetchTime: Date.now(),
         lastFetchStatus: 'success',
         unreadCount: 0,

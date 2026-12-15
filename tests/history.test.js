@@ -13,6 +13,18 @@ import { buildArticleDocument, selectArticleContent } from '../src/lib/content/a
 
 afterEach(() => vi.restoreAllMocks());
 
+/**
+ * 优先走 corepack：某些开发环境会把自带的 pnpm 11 放进 PATH，
+ * 直接 spawn('pnpm') 会绕过 package.json 的 packageManager 版本检查。
+ */
+function runPnpm(args, options) {
+  const viaCorepack = spawnSync('corepack', ['pnpm', ...args], options);
+  if (viaCorepack.error?.code === 'ENOENT') {
+    return spawnSync('pnpm', args, options);
+  }
+  return viaCorepack;
+}
+
 it('decodes feed bytes with the HTTP charset first, then XML prolog, then UTF-8 (fea32fa)', async () => {
   const gb2312 = { 中: 'd6d0', 文: 'cec4', 订: 'b6a9', 阅: 'd4c4' };
   const text = fc.array(fc.constantFrom(...Object.keys(gb2312)), { minLength: 1, maxLength: 15 });
@@ -113,9 +125,11 @@ it('gets its pnpm pin from package.json and resolves public package URLs (05f6d1
 
 it('accepts the committed lockfile in frozen mode and detects manifest drift (fc6dd50)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rss-frozen-'));
-  const frozen = () => spawnSync('pnpm', ['install', '--frozen-lockfile', '--lockfile-only', '--offline', '--ignore-scripts'], {
-    cwd: dir, encoding: 'utf8', timeout: 15000,
-  });
+  const storeDir = join(dir, '.pnpm-store');
+  const frozen = () => runPnpm(
+    ['install', '--frozen-lockfile', '--lockfile-only', '--offline', '--ignore-scripts', `--store-dir=${storeDir}`],
+    { cwd: dir, encoding: 'utf8', timeout: 15000 }
+  );
   try {
     for (const file of ['.npmrc', 'package.json', 'pnpm-lock.yaml']) copyFileSync(file, join(dir, file));
     const clean = frozen();

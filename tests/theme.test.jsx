@@ -40,7 +40,7 @@ it('synchronizes saved themes in new and already-open pages and follows OS chang
     const optionsPage = entry.render.mock.calls[0][0];
     await getSettings();
     await external.open();
-    await fc.assert(fc.asyncProperty(fc.constantFrom('auto', 'light', 'dark'), fc.boolean(), async (theme, systemDark) => {
+    await fc.assert(fc.asyncProperty(fc.constantFrom('auto', 'light', 'dark', 'classic'), fc.boolean(), async (theme, systemDark) => {
       media.matches = systemDark;
       const expected = shouldBeDark(theme, systemDark);
       const options = ReactDOM.createRoot(host);

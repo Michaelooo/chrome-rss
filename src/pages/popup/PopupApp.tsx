@@ -5,6 +5,7 @@ import {
   ExternalLink,
   RefreshCw,
   Check,
+  Download,
   BookOpen,
   Plus,
   Search,
@@ -25,7 +26,9 @@ import { Button } from '@/components/ui/Button';
 import { FeedIcon } from '@/components/ui/FeedIcon';
 import {
   db,
-  getRecentUnreadArticles,
+  getPopupUnreadArticles,
+  POPUP_RECENT_SCAN_ARTICLES,
+  POPUP_RECENT_TIME_WINDOW_DAYS,
   queryArticles,
   markArticleAsRead,
   bulkUpdateArticlesReadStatus,
@@ -40,6 +43,7 @@ import { generateDigest } from '@/lib/ai';
 import { matchDigestItemToArticle } from '@/lib/ai/digest-match';
 import { subscribeRefreshProgress, type RefreshProgressEvent } from '@/lib/events/broadcast';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
+import { collectTorrents, downloadTorrent, sanitizeTorrentFilename } from '@/lib/chrome/torrent';
 import { cn, extractExcerpt, formatRelativeTime, getLocalDateString } from '@/lib/utils';
 import type { Article, Digest, DigestItem, Settings as AppSettings } from '@/types';
 
@@ -107,6 +111,9 @@ export const PopupApp: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshProgress, setRefreshProgress] = useState<RefreshProgressEvent | null>(null);
+  const [downloadState, setDownloadState] = useState<Record<string, 'done' | 'error'>>({});
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [toolbarFeedback, setToolbarFeedback] = useState<'done' | null>(null);
   const [filterQuery, setFilterQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showQuickAdd, setShowQuickAdd] = useState(false);
@@ -127,6 +134,13 @@ export const PopupApp: React.FC = () => {
     if (showSpinner) setLoading(true);
     try {
       const today = getLocalDateString();
+      const loadedSettings = await getSettings();
+      const unreadMode = loadedSettings.popupUnreadMode ?? 'all';
+      const recentCount = loadedSettings.popupRecentCount ?? POPUP_RECENT_SCAN_ARTICLES;
+      const recentDays = loadedSettings.popupRecentDays ?? POPUP_RECENT_TIME_WINDOW_DAYS;
+      // 「全部」不截断；按篇数 / 按时间的范围由设置决定
+      const unreadLimit = unreadMode === 'count' ? recentCount : Number.MAX_SAFE_INTEGER;
+
       const [
         feeds,
         recentUnread,
@@ -134,15 +148,13 @@ export const PopupApp: React.FC = () => {
         todayDigest,
         todayTotal,
         starredTotal,
-        loadedSettings,
       ] = await Promise.all([
         db.feeds.toArray(),
-        getRecentUnreadArticles(30),
+        getPopupUnreadArticles(unreadLimit, unreadMode, recentCount, recentDays),
         queryArticles({ filterBy: 'starred', sortBy: 'date-desc' }, { limit: 30 }),
         getDigestByDate(today),
         getTodayCount(),
         getStarredCount(),
-        getSettings(),
       ]);
 
       const allIds = Array.from(
@@ -211,11 +223,34 @@ export const PopupApp: React.FC = () => {
     return unsubscribe;
   }, [loadData]);
 
+  // 重新打开弹窗时向后台取当前刷新进度，避免进度只存在于上一次弹窗会话
+  useEffect(() => {
+    let cancelled = false;
+    chrome.runtime?.sendMessage?.(
+      { type: 'GET_REFRESH_PROGRESS' },
+      (response?: { success?: boolean; progress?: RefreshProgressEvent | null }) => {
+        if (cancelled || chrome.runtime?.lastError) return;
+        const progress = response?.progress;
+        if (progress && !progress.done && progress.total > 0) {
+          setRefreshProgress(progress);
+          setRefreshing(true);
+        }
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     if (showQuickAdd) {
       quickAddInputRef.current?.focus();
     }
   }, [showQuickAdd]);
+
+  const downloadsEnabled = settings?.experimentalDownloads === true;
+  const hasAnyTorrent =
+    downloadsEnabled && unreadArticles.some(article => collectTorrents(article).length > 0);
 
   const handleRefreshAll = () => {
     if (refreshing) return;
@@ -287,6 +322,66 @@ export const PopupApp: React.FC = () => {
     const nextStarred = !article.isStarred;
     const starredAt = nextStarred ? Date.now() : undefined;
     await db.articles.update(article.id, { isStarred: nextStarred, starredAt });
+    await loadData();
+  };
+
+  /** 下载附件，并把该文章标记已读、移出未读列表 */
+  const handleDownloadEnclosure = async (article: Article, url: string, title?: string) => {
+    try {
+      downloadTorrent(url, title || article.title);
+      setDownloadState(prev => ({ ...prev, [article.id]: 'done' }));
+      window.setTimeout(() => {
+        setDownloadState(prev => {
+          const next = { ...prev };
+          delete next[article.id];
+          return next;
+        });
+      }, 2000);
+      await markArticleAsRead(article.id, true);
+      await updateUnreadBadge();
+      setUnreadArticles(prev => prev.filter(item => item.id !== article.id));
+      setUnreadCount(prev => Math.max(0, prev - 1));
+    } catch (error) {
+      console.error('下载附件失败:', error);
+      setDownloadState(prev => ({ ...prev, [article.id]: 'error' }));
+      window.setTimeout(() => {
+        setDownloadState(prev => {
+          const next = { ...prev };
+          delete next[article.id];
+          return next;
+        });
+      }, 3000);
+    }
+  };
+
+  /** 条目下载图标：单个附件直接下载，多个展开选择 */
+  const handleArticleDownloadClick = (
+    event: React.MouseEvent,
+    article: Article,
+    torrents: { url: string; title?: string }[]
+  ) => {
+    event.stopPropagation();
+    if (torrents.length === 0) return;
+    if (torrents.length === 1) {
+      void handleDownloadEnclosure(article, torrents[0].url, torrents[0].title);
+      return;
+    }
+    setOpenMenuId(prev => (prev === article.id ? null : article.id));
+  };
+
+  /** 工具栏「下载全部」：当前未读列表里所有带附件的文章一次下载 */
+  const handleDownloadAll = async () => {
+    const withTorrents = unreadArticles
+      .map(article => ({ article, torrents: collectTorrents(article) }))
+      .filter(entry => entry.torrents.length > 0);
+    if (withTorrents.length === 0) return;
+    for (const { article, torrents } of withTorrents) {
+      for (const enclosure of torrents) {
+        await handleDownloadEnclosure(article, enclosure.url, enclosure.title);
+      }
+    }
+    setToolbarFeedback('done');
+    window.setTimeout(() => setToolbarFeedback(null), 2000);
     await loadData();
   };
 
@@ -427,6 +522,8 @@ export const PopupApp: React.FC = () => {
           const displayTitle = translatedTitles[article.id] || article.title || 'Untitled';
           const summaryText = article.summary?.text;
           const previewExcerpt = excerptByArticleId.get(article.id) || '';
+          const torrents = downloadsEnabled ? collectTorrents(article) : [];
+          const downloadStatus = downloadState[article.id];
 
           return (
             <li
@@ -476,6 +573,34 @@ export const PopupApp: React.FC = () => {
                   >
                     <Star className={cn('h-3.5 w-3.5', article.isStarred && 'fill-amber-500 text-amber-500')} />
                   </button>
+                  {torrents.length > 0 && (
+                    <button
+                      type="button"
+                      aria-label={t('articleReader.downloadAttachment')}
+                      title={
+                        downloadStatus === 'done'
+                          ? t('articleReader.downloaded')
+                          : downloadStatus === 'error'
+                            ? t('articleReader.downloadFailed')
+                            : t('articleReader.downloadAttachment')
+                      }
+                      onClick={event => handleArticleDownloadClick(event, article, torrents)}
+                      className={cn(
+                        'inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
+                        downloadStatus === 'done'
+                          ? 'text-green-600'
+                          : downloadStatus === 'error'
+                            ? 'text-red-600'
+                            : 'text-ink-muted hover:bg-surface-elevated hover:text-editorial-accent'
+                      )}
+                    >
+                      {downloadStatus === 'done' ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
                   {!article.isRead && (
                     <button
                       type="button"
@@ -549,6 +674,28 @@ export const PopupApp: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {openMenuId === article.id && torrents.length > 1 && (
+                <div className="absolute right-2 top-8 z-10 min-w-[200px] rounded-md border border-hairline bg-surface-elevated p-1 shadow-lg">
+                  {torrents.map(enclosure => (
+                    <button
+                      key={enclosure.url}
+                      type="button"
+                      onClick={event => {
+                        event.stopPropagation();
+                        setOpenMenuId(null);
+                        void handleDownloadEnclosure(article, enclosure.url, enclosure.title);
+                      }}
+                      className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-hover"
+                    >
+                      <Download className="mt-0.5 h-3 w-3 flex-shrink-0 text-ink-muted" />
+                      <span className="flex-1 break-all">
+                        {enclosure.title || sanitizeTorrentFilename(article.title)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </li>
           );
         })}
@@ -599,6 +746,25 @@ export const PopupApp: React.FC = () => {
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
+            {downloadsEnabled && (
+              <button
+                type="button"
+                aria-label={t('popup.downloadAll')}
+                title={hasAnyTorrent ? t('popup.downloadAll') : t('articleReader.noAttachment')}
+                disabled={!hasAnyTorrent}
+                onClick={() => void handleDownloadAll()}
+                className={cn(
+                  'inline-flex h-7 w-7 items-center justify-center rounded-lg border border-hairline bg-surface-elevated text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-40',
+                  toolbarFeedback === 'done' && 'text-green-600'
+                )}
+              >
+                {toolbarFeedback === 'done' ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
             <button
               type="button"
               aria-label={t('popup.refresh')}

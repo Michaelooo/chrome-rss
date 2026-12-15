@@ -15,6 +15,10 @@ export interface Feed {
   lastFetchError?: string;
   unreadCount: number;
   fullContentFetch?: boolean;
+  /** 侧栏条目的自定义底色 */
+  color?: string;
+  /** 侧栏条目的自定义文字颜色 */
+  textColor?: string;
   etag?: string;
   lastModified?: string;
   createdAt: number;
@@ -185,6 +189,23 @@ export interface Article {
   tags?: string[];
   createdAt: number;
   fullContent?: string;
+  /** 种子等附件（来自 RSS enclosure，或从 .torrent 链接推断） */
+  enclosures?: FeedEnclosure[];
+  /** 磁力链接，已去重；无则为空数组 */
+  magnets?: string[];
+  seeders?: number;
+  leechers?: number;
+  infoHash?: string;
+  category?: string;
+  size?: string;
+}
+
+export interface FeedEnclosure {
+  url: string;
+  type?: string;
+  /** 字节数；未知则为 undefined */
+  length?: number;
+  title?: string;
 }
 
 export interface Digest {
@@ -228,6 +249,10 @@ export interface Folder {
   parentId?: string;
   order: number;
   isExpanded: boolean;
+  /** 侧栏条目的自定义底色 */
+  color?: string;
+  /** 侧栏条目的自定义文字颜色 */
+  textColor?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -268,7 +293,7 @@ export interface AIProviderSettings {
 
 export interface Settings {
   language: 'zh' | 'en';
-  theme: 'light' | 'dark' | 'auto' | 'sepia';
+  theme: 'light' | 'dark' | 'auto' | 'sepia' | 'classic';
   defaultUpdateInterval: number;
   enableNotifications: boolean;
   maxArticlesPerFeed: number;
@@ -283,6 +308,9 @@ export interface Settings {
   showFeedIcons: boolean;
   enableKeyboardShortcuts: boolean;
   defaultArticleFilter: 'all' | 'unread';
+  popupUnreadMode: 'all' | 'time' | 'count';
+  popupRecentCount: number;
+  popupRecentDays: number;
   enableTranslation: boolean;
   translationProvider: 'google';
   translationTargetLanguage: string;
@@ -293,6 +321,8 @@ export interface Settings {
   bodyTranslationProvider: 'ai' | 'google';
   defaultTranslationView: 'original' | 'translated' | 'bilingual';
   enableAI: boolean;
+  /** 是否隐藏侧栏「今日简报」入口；默认 false，即保留简报 */
+  disableDailyDigest: boolean;
   aiApiEndpoint: string;
   aiApiKey: string;
   aiModel: string;
@@ -306,6 +336,12 @@ export interface Settings {
   showAttentionHighlights: boolean;
   showArticleQuality: boolean;
   autoFetchFullContent: boolean;
+  /** TEST 实验室：侧栏树状分支与层级底色 */
+  experimentalSidebarTree: boolean;
+  /** TEST 实验室：下载按钮与种子/磁力下载 */
+  experimentalDownloads: boolean;
+  /** TEST 实验室：右键菜单中的颜色设置入口 */
+  experimentalSidebarColors: boolean;
   articleTitleLines: 1 | 2 | 3;
   articleExcerptLines: 1 | 2 | 3;
 }
@@ -326,6 +362,15 @@ export interface RSSItem {
   author?: string;
   pubDate?: string;
   guid?: string;
+  /** 附件列表；没有附件时为 undefined */
+  enclosures?: FeedEnclosure[];
+  /** 正文中的磁力链接，已去重；无则为空数组 */
+  magnets?: string[];
+  seeders?: number;
+  leechers?: number;
+  infoHash?: string;
+  category?: string;
+  size?: string;
 }
 
 // UI State types

@@ -10,6 +10,8 @@ import {
   Minimize2,
   Mail,
   MailOpen,
+  Download,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   BookOpen,
@@ -38,7 +40,7 @@ import {
 import { updateUnreadBadge } from '@/lib/chrome/badge';
 import { enableImageReferer } from '@/lib/chrome/image-referer';
 import { fetchFullContent, isHelloGitHubPeriodicalUrl } from '@/lib/fetcher/full-content-fetcher';
-import { cn, estimateReadingMinutes, formatRelativeTime, isMostlyCjk } from '@/lib/utils';
+import { cn, estimateReadingMinutes, isMostlyCjk } from '@/lib/utils';
 import { emitArticleUpdated, subscribeArticleUpdated } from '@/lib/events/articles';
 import { translateArticleWithGoogle } from '@/lib/translation';
 import {
@@ -54,6 +56,7 @@ import { dispatchAppCommand, subscribeAppCommand } from '@/lib/keyboard';
 import { ReaderAppearancePopover, resolveFontFamilyClass } from './ReaderAppearancePopover';
 import { ArticleToc, type TocHeading } from './ArticleToc';
 import { ImageLightbox, type LightboxImage } from './ImageLightbox';
+import { collectTorrents, downloadTorrent } from '@/lib/chrome/torrent';
 
 const FONT_SIZE_CLASS: Record<Settings['fontSize'], string> = {
   small: 'text-[14.5px]',
@@ -1063,6 +1066,196 @@ export const ArticleReader: React.FC = () => {
   const widthClass = CONTENT_WIDTH_CLASS[settings?.contentWidth ?? 'standard'];
   const fontSizeClass = FONT_SIZE_CLASS[settings?.fontSize ?? 'medium'];
   const isZen = Boolean(uiState.zenMode);
+  const articleTorrents = collectTorrents(article);
+  const articleDateLabel = new Date(article.pubDate).toLocaleDateString();
+
+  const toolbarControls = (
+        <div className="flex flex-wrap items-center justify-center gap-1">
+          {/* Translation Controls */}
+          {!settings?.enableTranslation ? (
+            <button
+              type="button"
+              onClick={() =>
+                window.open(chrome.runtime?.getURL?.('options.html#translation-settings'), '_blank')
+              }
+              title="在设置中选择 AI 或 Google 翻译方式"
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
+            >
+              <Languages className="h-3.5 w-3.5" />
+              <span>{t('articleReader.translate')}</span>
+            </button>
+          ) : !bodyTranslation ? (
+            <button
+              type="button"
+              onClick={() => void handleTranslateFullArticle()}
+              disabled={isTranslating}
+              title={`${t('articleReader.translate')} (t)`}
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-45"
+            >
+              <Languages className="h-3.5 w-3.5" />
+              <span>
+                {isTranslating ? t('articleReader.translating') : t('articleReader.translate')}
+              </span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-1">
+              <div className="inline-flex rounded-lg border border-hairline bg-surface-rail p-0.5">
+                {(['original', 'translated', 'bilingual'] as const).map(mode => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setTranslationView(mode)}
+                    className={cn(
+                      'rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
+                      translationView === mode
+                        ? 'bg-surface-elevated text-editorial-accent shadow-xs'
+                        : 'text-ink-muted hover:text-ink-primary'
+                    )}
+                  >
+                    {mode === 'original' ? '原文' : mode === 'translated' ? '译文' : '双语'}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleTranslateFullArticle(true)}
+                disabled={isTranslating}
+                title="重新翻译"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary disabled:opacity-45"
+              >
+                <RefreshCw className={cn('h-3.5 w-3.5', isTranslating && 'animate-spin')} />
+              </button>
+            </div>
+          )}
+
+          {/* Full Content */}
+          {article.link && (
+            <button
+              type="button"
+              onClick={() => void handleFetchFullContent(!!article.fullContent)}
+              disabled={isFetchingFullContent}
+              title={
+                article.fullContent
+                  ? t('articleReader.refetchFullContent')
+                  : `${t('articleReader.fetchFullContent')} (f)`
+              }
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:opacity-45',
+                article.fullContent
+                  ? 'bg-editorial-accent-soft text-editorial-accent'
+                  : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'
+              )}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>
+                {isFetchingFullContent
+                  ? t('articleReader.fetchingFullContent')
+                  : article.fullContent
+                    ? t('articleReader.fullContentFetched')
+                    : t('articleReader.fetchFullContent')}
+              </span>
+            </button>
+          )}
+
+          {/* AI Summary Trigger */}
+          {settings?.enableAI && (
+            <button
+              type="button"
+              onClick={() => void handleGenerateSummary()}
+              disabled={isSummarizing}
+              title="AI 摘要 (a)"
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:opacity-45',
+                article.summary
+                  ? 'text-editorial-accent hover:bg-editorial-accent-soft'
+                  : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'
+              )}
+            >
+              <Sparkles className={cn('h-3.5 w-3.5', isSummarizing && 'animate-pulse')} />
+              <span>{t('articleReader.aiSummary')}</span>
+            </button>
+          )}
+
+          {/* Outline TOC toggle (visible when article has >= 3 headings) */}
+          {tocHeadings.length >= 3 && (
+            <button
+              type="button"
+              onClick={() => setShowToc(prev => !prev)}
+              title={t('articleReader.outline')}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors',
+                showToc
+                  ? 'bg-editorial-accent-soft text-editorial-accent'
+                  : 'text-ink-muted hover:bg-surface-hover hover:text-ink-primary'
+              )}
+            >
+              <ListTree className="h-3.5 w-3.5" />
+              <span>{t('articleReader.outline')}</span>
+            </button>
+          )}
+
+          {/* Appearance Popover */}
+          <ReaderAppearancePopover settings={settings} onUpdateSettings={updateSettings} />
+
+          <span className="mx-0.5 h-4 w-px bg-hairline" />
+
+          {/* Read / Unread */}
+          <button
+            type="button"
+            onClick={() => void handleToggleRead()}
+            title={`${article.isRead ? t('articleList.markUnread') : t('articleList.markRead')} (m)`}
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
+          >
+            {article.isRead ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5 text-editorial-accent" />}
+            <span>{article.isRead ? t('articleList.markUnread') : t('articleList.markRead')}</span>
+          </button>
+
+          {/* Star */}
+          <button
+            type="button"
+            onClick={() => void handleToggleStar()}
+            title={`${article.isStarred ? t('articleReader.unstar') : t('articleReader.star')} (s)`}
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-amber-500"
+          >
+            <Star
+              className={cn(
+                'h-4 w-4 transition-colors',
+                article.isStarred && 'fill-amber-500 text-amber-500'
+              )}
+            />
+            <span>{article.isStarred ? t('articleReader.unstar') : t('articleReader.star')}</span>
+          </button>
+
+          {/* Open Original */}
+          {article.link && (
+            <button
+              type="button"
+              onClick={handleOpenLink}
+              title={`${t('articleReader.openInNewTab')} (o)`}
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{t('articleReader.openOriginal')}</span>
+            </button>
+          )}
+
+          {/* Download Attachment */}
+          {settings?.experimentalDownloads && articleTorrents.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const torrent = articleTorrents[0];
+                if (torrent) downloadTorrent(torrent.url, torrent.title || article.title);
+              }}
+              title={t('articleReader.downloadAttachment')}
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-editorial-accent"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{t('articleReader.downloadAttachment')}</span>
+            </button>
+          )}
+        </div>
+  );
 
   return (
     <div className="h-full flex flex-col bg-surface-paper relative">
@@ -1132,169 +1325,7 @@ export const ArticleReader: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-1 flex-shrink-0">
-          {/* Translation Controls */}
-          {!settings?.enableTranslation ? (
-            <button
-              type="button"
-              onClick={() =>
-                window.open(chrome.runtime?.getURL?.('options.html#translation-settings'), '_blank')
-              }
-              title="在设置中选择 AI 或 Google 翻译方式"
-              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
-            >
-              <Languages className="h-3.5 w-3.5" />
-            </button>
-          ) : !bodyTranslation ? (
-            <button
-              type="button"
-              onClick={() => void handleTranslateFullArticle()}
-              disabled={isTranslating}
-              title={`${t('articleReader.translate')} (t)`}
-              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-45"
-            >
-              <Languages className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">
-                {isTranslating ? t('articleReader.translating') : t('articleReader.translate')}
-              </span>
-            </button>
-          ) : (
-            <div className="inline-flex items-center gap-1">
-              <div className="inline-flex rounded-lg border border-hairline bg-surface-rail p-0.5">
-                {(['original', 'translated', 'bilingual'] as const).map(mode => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setTranslationView(mode)}
-                    className={cn(
-                      'rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
-                      translationView === mode
-                        ? 'bg-surface-elevated text-editorial-accent shadow-xs'
-                        : 'text-ink-muted hover:text-ink-primary'
-                    )}
-                  >
-                    {mode === 'original' ? '原文' : mode === 'translated' ? '译文' : '双语'}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleTranslateFullArticle(true)}
-                disabled={isTranslating}
-                title="重新翻译"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary disabled:opacity-45"
-              >
-                <RefreshCw className={cn('h-3.5 w-3.5', isTranslating && 'animate-spin')} />
-              </button>
-            </div>
-          )}
 
-          {/* Full Content */}
-          {article.link && (
-            <button
-              type="button"
-              onClick={() => void handleFetchFullContent(!!article.fullContent)}
-              disabled={isFetchingFullContent}
-              title={
-                article.fullContent
-                  ? t('articleReader.refetchFullContent')
-                  : `${t('articleReader.fetchFullContent')} (f)`
-              }
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:opacity-45',
-                article.fullContent
-                  ? 'bg-editorial-accent-soft text-editorial-accent'
-                  : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'
-              )}
-            >
-              <FileText className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">
-                {isFetchingFullContent
-                  ? t('articleReader.fetchingFullContent')
-                  : article.fullContent
-                    ? t('articleReader.fullContentFetched')
-                    : t('articleReader.fetchFullContent')}
-              </span>
-            </button>
-          )}
-
-          {/* AI Summary Trigger */}
-          {settings?.enableAI && (
-            <button
-              type="button"
-              onClick={() => void handleGenerateSummary()}
-              disabled={isSummarizing}
-              title="AI 摘要 (a)"
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:opacity-45',
-                article.summary
-                  ? 'text-editorial-accent hover:bg-editorial-accent-soft'
-                  : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'
-              )}
-            >
-              <Sparkles className={cn('h-3.5 w-3.5', isSummarizing && 'animate-pulse')} />
-            </button>
-          )}
-
-          {/* Outline TOC toggle (visible when article has >= 3 headings) */}
-          {tocHeadings.length >= 3 && (
-            <button
-              type="button"
-              onClick={() => setShowToc(prev => !prev)}
-              title={t('articleReader.outline')}
-              className={cn(
-                'inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors',
-                showToc
-                  ? 'bg-editorial-accent-soft text-editorial-accent'
-                  : 'text-ink-muted hover:bg-surface-hover hover:text-ink-primary'
-              )}
-            >
-              <ListTree className="h-3.5 w-3.5" />
-            </button>
-          )}
-
-          {/* Appearance Popover */}
-          <ReaderAppearancePopover settings={settings} onUpdateSettings={updateSettings} />
-
-          <span className="mx-0.5 h-4 w-px bg-hairline" />
-
-          {/* Read / Unread */}
-          <button
-            type="button"
-            onClick={() => void handleToggleRead()}
-            title={`${article.isRead ? t('articleList.markUnread') : t('articleList.markRead')} (m)`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
-          >
-            {article.isRead ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5 text-editorial-accent" />}
-          </button>
-
-          {/* Star */}
-          <button
-            type="button"
-            onClick={() => void handleToggleStar()}
-            title={`${article.isStarred ? t('articleReader.unstar') : t('articleReader.star')} (s)`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-amber-500"
-          >
-            <Star
-              className={cn(
-                'h-4 w-4 transition-colors',
-                article.isStarred && 'fill-amber-500 text-amber-500'
-              )}
-            />
-          </button>
-
-          {/* Open Original */}
-          {article.link && (
-            <button
-              type="button"
-              onClick={handleOpenLink}
-              title={`${t('articleReader.openInNewTab')} (o)`}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
       </header>
 
       {/* Main Reader Area + Optional TOC Drawer */}
@@ -1316,19 +1347,32 @@ export const ArticleReader: React.FC = () => {
                   </>
                 )}
                 <span>·</span>
-                <time className="tabular-nums">{formatRelativeTime(article.pubDate)}</time>
-                {article.link && (
-                  <>
-                    <span>·</span>
-                    <a
-                      href={article.link}
-                      target={openLinksInNewTab ? '_blank' : undefined}
-                      rel={openLinksInNewTab ? 'noopener noreferrer' : undefined}
-                      className="article-link"
-                    >
-                      {t('articleReader.viewOriginal')}
-                    </a>
-                  </>
+                <span className="inline-flex items-center gap-1">
+                  <Calendar className="h-3.5 w-3.5" />
+                  <time className="tabular-nums">{articleDateLabel}</time>
+                </span>
+                {articleDocument && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full bg-surface-rail px-2 py-0.5 text-[10px]">
+                      {t('articleReader.completeness')}：
+                      {articleDocument.completeness.level === 'high'
+                        ? t('articleReader.completenessHigh')
+                        : articleDocument.completeness.level === 'medium'
+                          ? t('articleReader.completenessMedium')
+                          : t('articleReader.completenessLow')}
+                    </span>
+                    <span className="rounded-full bg-surface-rail px-2 py-0.5 text-[10px]">
+                      {t('articleReader.contentSource')}：
+                      {articleDocument.source === 'fullContent'
+                        ? t('articleReader.sourceFullContent')
+                        : articleDocument.source === 'content'
+                          ? t('articleReader.sourceRssContent')
+                          : t('articleReader.sourceRssSummary')}
+                    </span>
+                    <span className="rounded-full bg-surface-rail px-2 py-0.5 text-[10px]">
+                      {t('articleReader.images')}：{articleDocument.completeness.imageCount}
+                    </span>
+                  </div>
                 )}
               </div>
 
@@ -1360,6 +1404,12 @@ export const ArticleReader: React.FC = () => {
                   ))}
                 </div>
               )}
+
+              <div className="mt-5 flex justify-center">
+                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-hairline bg-surface-rail/50 p-1">
+                  {toolbarControls}
+                </div>
+              </div>
             </div>
 
             {/* Subtle Notices (no noisy debug pills!) */}
@@ -1378,24 +1428,6 @@ export const ArticleReader: React.FC = () => {
             {fullContentError && (
               <div className="mb-5 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
                 {t('articleReader.fullContentError')}: {fullContentError}
-              </div>
-            )}
-
-            {articleDocument?.completeness.level === 'low' && !article.fullContent && article.link && (
-              <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-hairline bg-surface-rail/80 px-4 py-2.5 text-xs text-ink-secondary">
-                <span>{t('articleReader.incompleteNotice')}</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleFetchFullContent(false)}
-                  disabled={isFetchingFullContent}
-                  className="h-7 gap-1.5"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  {isFetchingFullContent
-                    ? t('articleReader.fetchingFullContent')
-                    : t('articleReader.fetchFullContent')}
-                </Button>
               </div>
             )}
 

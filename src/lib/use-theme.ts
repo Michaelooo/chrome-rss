@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './storage/db';
 
-function applyResolvedTheme(resolved: 'light' | 'sepia' | 'dark') {
+function applyResolvedTheme(resolved: 'light' | 'sepia' | 'dark' | 'classic') {
   const root = document.documentElement;
   root.classList.toggle('dark', resolved === 'dark');
   root.dataset.theme = resolved;
@@ -12,7 +12,7 @@ export function useTheme() {
   const theme = useLiveQuery(async () => (await db.settings.toCollection().first())?.theme ?? 'auto', []);
   useEffect(() => {
     if (!theme) return;
-    if (theme === 'dark' || theme === 'light' || theme === 'sepia') {
+    if (theme === 'dark' || theme === 'light' || theme === 'sepia' || theme === 'classic') {
       applyResolvedTheme(theme);
       return;
     }
