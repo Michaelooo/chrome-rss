@@ -112,6 +112,7 @@ const defaultSettings = {
   aiPrimaryProviderName: '主服务商',
   aiFallbackProviders: [] as AIProviderSettings[],
   aiAutoSummarize: false,
+  aiAutoDigest: true,
   aiAttentionAnalysisEnabled: true,
   aiAutoAnalyzeOnOpen: false,
   showAttentionHighlights: true,
@@ -175,6 +176,7 @@ export function normalizeSettings(partial: Partial<Settings>): Settings {
       ? partial.aiPrimaryProviderName.trim()
       : defaultSettings.aiPrimaryProviderName,
     aiFallbackProviders: normalizeAIProviderSettings(partial.aiFallbackProviders, primaryId),
+    aiAutoDigest: partial.aiAutoDigest ?? defaultSettings.aiAutoDigest,
   };
 }
 
@@ -941,14 +943,34 @@ export async function deleteFilter(id: string): Promise<void> {
 // Digest operations
 export async function addDigest(digest: Omit<Digest, 'id' | 'createdAt'>): Promise<string> {
   const id = crypto.randomUUID();
-  await db.digests.add({
-    ...digest,
-    id,
-    createdAt: Date.now(),
+  await db.transaction('rw', db.digests, async () => {
+    const existingIds = await db.digests.where('date').equals(digest.date).primaryKeys();
+    if (existingIds.length > 0) {
+      await db.digests.bulkDelete(existingIds);
+    }
+    await db.digests.add({
+      ...digest,
+      id,
+      createdAt: Date.now(),
+    });
   });
   return id;
 }
 
 export async function getDigestByDate(date: string): Promise<Digest | undefined> {
-  return await db.digests.where('date').equals(date).first();
+  const matches = await db.digests.where('date').equals(date).sortBy('generatedAt');
+  return matches[matches.length - 1];
+}
+
+export async function getRecentDigests(limit = 14): Promise<Digest[]> {
+  const all = await db.digests.orderBy('generatedAt').reverse().toArray();
+  const byDate = new Map<string, Digest>();
+  for (const digest of all) {
+    if (!byDate.has(digest.date)) {
+      byDate.set(digest.date, digest);
+    }
+  }
+  return Array.from(byDate.values())
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, limit);
 }

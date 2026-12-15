@@ -583,3 +583,15 @@ html[data-theme='dark'] {
     @apply pl-3;
   }
 }
+
+/* Popup active tab underline (WCAG 1.4.1 non-color indicator, no layout shift) */
+.popup-tab {
+  position: relative;
+}
+
+.popup-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.5rem 0;
+  border-block-end: 2px solid var(--accent);
+}

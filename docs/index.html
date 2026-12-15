@@ -4,7 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chrome RSS Reader — 本地优先的现代化 RSS 阅读器</title>
-  <meta name="description" content="一个本地优先、隐私优先的 Chrome RSS 阅读器：三栏高效阅读、自研轻量解析器、过滤规则引擎、AI 每日简报，全部数据存在本地 IndexedDB，离线可读。" />
+  <meta name="description" content="一个本地优先、隐私优先的 Chrome RSS 阅读器：三栏高效阅读、自研轻量解析器、过滤规则引擎、AI 摘要翻译与每日简报，全部数据存在本地 IndexedDB，离线可读。" />
+  <meta property="og:title" content="Chrome RSS Reader — 本地优先的现代化 RSS 阅读器" />
+  <meta property="og:description" content="三栏可调阅读界面、三套主题、AI 摘要/双语翻译/每日简报、过滤规则引擎与 OPML 一键导入，全部数据本地存储。" />
+  <meta property="og:image" content="https://michaelooo.github.io/chrome-rss/assets/hero-banner.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -42,15 +46,15 @@
         <div class="hero__copy">
           <span class="eyebrow">Chrome 扩展 · Manifest V3</span>
           <h1 class="hero__title">把信息流，<br />读成你的<span class="grad">知识库</span></h1>
-          <p class="hero__sub">一个本地优先的现代化 RSS 阅读器。三栏高效阅读界面，自研轻量解析器无重依赖，过滤规则引擎自动筛掉噪音，AI 每日简报帮你只看最重要的几条——所有数据都在你的浏览器里。</p>
+          <p class="hero__sub">一个本地优先的现代化 RSS 阅读器。三栏编辑级阅读界面，自研轻量解析器无重依赖，过滤规则引擎自动筛掉噪音，AI 摘要、双语翻译与每日简报帮你只读最重要的内容——所有数据都在你的浏览器里。</p>
           <div class="hero__cta">
             <a class="btn btn--primary" href="#install">查看安装步骤</a>
             <a class="btn btn--ghost" href="https://github.com/Michaelooo/chrome-rss" target="_blank" rel="noopener">GitHub 源码</a>
           </div>
           <ul class="hero__meta">
             <li>本地 IndexedDB · 不上云</li>
-            <li>AI 摘要 + 每日简报</li>
-            <li>明暗主题</li>
+            <li>AI 摘要 · 翻译 · 简报</li>
+            <li>纸感 / 羊皮纸 / 夜读三套主题</li>
           </ul>
         </div>
 
@@ -143,6 +147,13 @@
       </div>
     </section>
 
+    <!-- ===== Showcase Banner ===== -->
+    <section class="section section--tight">
+      <div class="banner-preview reveal">
+        <img src="assets/hero-banner.jpg" alt="Chrome RSS Reader 三栏编辑级阅读界面与多主题预览" loading="lazy" />
+      </div>
+    </section>
+
     <!-- ===== 核心理念 ===== -->
     <section id="philosophy" class="section">
       <div class="section__head reveal">
@@ -185,11 +196,11 @@
         <div class="showcase__text">
           <span class="eyebrow">三栏架构</span>
           <h3>信息全貌与专注阅读，一次给齐</h3>
-          <p>侧边栏（订阅）、中间栏（文章列表）、右侧阅读器同时展开。两道分隔条都可拖拽调宽：侧栏 180–480px、文章列表 280–700px，宽度记忆在本地。文章列表用 <code class="inline">react-virtuoso</code> 虚拟滚动，几千篇文章也能丝滑翻阅。</p>
+          <p>侧边栏（订阅）、中间栏（文章列表）、右侧阅读器同时展开。两道分隔条支持 120fps 拖拽调宽：侧栏 200–420px、文章列表 280–640px，宽度记忆在本地。提供列表 / 紧凑 / 卡片三种视图与 Zen 专注模式，配合 <code class="inline">react-virtuoso</code> 虚拟滚动与 <code class="inline">⌘K</code> 命令面板，几千篇文章也能丝滑翻阅。</p>
           <ul class="bullets">
-            <li><strong>可调栏宽</strong> — 拖拽分隔条，宽度持久化到本地</li>
-            <li><strong>虚拟滚动</strong> — 仅渲染可见项，海量文章不卡顿</li>
-            <li><strong>状态实时同步</strong> — 已读 / 未读 / 星标即时更新</li>
+            <li><strong>可调栏宽与多视图</strong> — 列表 / 紧凑 / 卡片，宽度持久化到本地</li>
+            <li><strong>长文阅读打磨</strong> — 目录大纲同步、吸顶标题、图片灯箱、表格粘性表头</li>
+            <li><strong>专注模式与快捷键</strong> — Zen 模式（z）+ ⌘K 命令面板直达任意操作</li>
           </ul>
         </div>
         <div class="showcase__img">
@@ -255,16 +266,16 @@
         </div>
       </div>
 
-      <!-- 3. AI 每日简报 -->
+      <!-- 3. AI 每日简报与双语阅读 -->
       <div class="showcase reveal">
         <div class="showcase__text">
-          <span class="eyebrow">AI 每日简报</span>
-          <h3>每天最重要的几条，AI 帮你挑好</h3>
-          <p>后台定时汇总过去 24 小时的文章，调用你配置的 OpenAI 兼容接口，按重要性分成高 / 中 / 低三档，挑出 5–10 条最值得看的。单篇文章也能一键生成结构化摘要与关键词标签。不配 API 也完全不影响阅读，AI 是锦上添花。</p>
+          <span class="eyebrow">AI 阅读增强</span>
+          <h3>摘要、双语对照与每日简报，一次到位</h3>
+          <p>后台定时汇总过去 24 小时的文章，按高 / 中 / 低重要性生成每日简报；单篇支持结构化摘要、原文重点高亮、AI 与 Google 双引擎全文翻译（原文 / 译文 / 双语视图），并内置多服务商有序容错与固定样本基准测试。</p>
           <ul class="bullets">
-            <li><strong>每日简报</strong> — 自动汇总，按高 / 中 / 低重要性分类</li>
-            <li><strong>文章摘要</strong> — 核心概括 + 关键要点 + 关键词标签</li>
-            <li><strong>OpenAI 兼容</strong> — 自定义端点、Key、模型</li>
+            <li><strong>每日简报 &amp; 洞察</strong> — 高 / 中 / 低重要性分级 + 原文重点高亮</li>
+            <li><strong>双引擎翻译</strong> — AI / Google 翻译，支持原文、译文与双语对照</li>
+            <li><strong>多服务商容错</strong> — 主备自动切换 + 固定样本基准评测</li>
           </ul>
         </div>
         <div class="showcase__img">
@@ -307,11 +318,11 @@
         <div class="showcase__text">
           <span class="eyebrow eyebrow--muted">隐私与离线</span>
           <h3>你的订阅，从未离开过你的浏览器</h3>
-          <p>没有账号、没有云端、没有同步服务器。订阅、文章、文件夹、过滤规则、设置，全部写进本地 IndexedDB。配合 Mozilla Readability 全文抓取，断网时也能把已经下载的文章完整读完。</p>
+          <p>没有账号、没有云端、没有同步服务器。订阅、文章、文件夹、过滤规则、设置全部写入本地 IndexedDB。支持 ETag / Last-Modified 条件刷新、智能正文清洗（懒加载图恢复、追踪像素剔除）与 Readability 全文抓取，断网也可离线阅读。</p>
           <ul class="bullets">
-            <li><strong>零云端</strong> — 数据只在本地，无任何远程写入</li>
-            <li><strong>全文抓取</strong> — Readability 提取正文，离线可读</li>
-            <li><strong>OPML 迁移</strong> — 导入 / 导出，订阅一键搬走</li>
+            <li><strong>零云端</strong> — 数据只在本地 IndexedDB，无任何远程写入</li>
+            <li><strong>智能全文抓取</strong> — Readability + 站点结构化提取，离线可读</li>
+            <li><strong>OPML 与内置预设</strong> — 支持导入导出，内置「作者预设」一键订阅</li>
           </ul>
         </div>
         <div class="showcase__img">
@@ -373,18 +384,18 @@
         <p>覆盖从订阅到阅读、从后台到界面的完整链路。</p>
       </div>
       <div class="feature-grid reveal">
-        <div class="feature-item"><span class="feature-item__icon">📡</span><div><strong>订阅管理</strong><p>RSS 2.0 / Atom 1.0，文件夹组织，拖拽排序</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">✓</span><div><strong>已读 / 未读</strong><p>实时统计，徽章显示未读总数</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">★</span><div><strong>星标收藏</strong><p>重要文章一键收藏，快速回看</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">🔄</span><div><strong>后台自动更新</strong><p>Service Worker 定时刷新，默认 15 分钟</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">🔔</span><div><strong>新文章通知</strong><p>有新内容时桌面提醒，徽章计数</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">⌕</span><div><strong>全文搜索</strong><p>按标题、内容、作者全文检索</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">⇄</span><div><strong>OPML 导入导出</strong><p>订阅一键迁移，不锁生态</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">📋</span><div><strong>全文抓取</strong><p>Readability 提取正文，离线可读</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">🎚</span><div><strong>智能更新策略</strong><p>可配置更新间隔，避免重复请求</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">🧹</span><div><strong>文章自动清理</strong><p>按保留天数与每源上限自动回收</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">◐</span><div><strong>浅 / 深主题</strong><p>跟随系统或手动切换，即时生效</p></div></div>
-        <div class="feature-item"><span class="feature-item__icon">中</span><div><strong>中英双语</strong><p>界面语言一键切换</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">📡</span><div><strong>订阅管理</strong><p>RSS 2.0 / Atom / RDF，文件夹组织，拖拽排序</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">🎨</span><div><strong>三套阅读主题</strong><p>日光纸感 / 暖羊皮纸 / 深墨夜读，字体字号栏宽可调</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">⌘</span><div><strong>命令面板与快捷键</strong><p>⌘K 全局搜索命令与订阅源，全键盘高效操作</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">📑</span><div><strong>长文目录与灯箱</strong><p>TOC 自动同步、阅读进度条、图片全屏缩放预览</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">🌐</span><div><strong>AI 与双语翻译</strong><p>支持原文 / 译文 / 双语视图，AI 与 Google 双引擎</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">✦</span><div><strong>多服务商容错评测</strong><p>主备自动回退切换，固定样本基准测试对比</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">⇄</span><div><strong>OPML 与作者预设</strong><p>支持导入导出，内置「作者预设 🔥 推荐」一键导入</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">📋</span><div><strong>智能正文清洗</strong><p>懒加载图恢复、追踪像素剔除、表格粘性表头</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">🔄</span><div><strong>304 条件刷新</strong><p>ETag / Last-Modified 节流抓取，后台定时更新</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">🧹</span><div><strong>存储管理与清理</strong><p>按保留天数与每源上限自动回收，支持手动释放缓存</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">⌕</span><div><strong>全文检索</strong><p>按标题、内容、作者即时筛选定位</p></div></div>
+        <div class="feature-item"><span class="feature-item__icon">中</span><div><strong>中英双语</strong><p>简体中文 / English 界面即时切换</p></div></div>
       </div>
     </section>
 
@@ -440,10 +451,10 @@
         <img src="assets/icon.svg" alt="" width="24" height="24" />
         <span>Chrome RSS Reader</span>
       </div>
-      <p class="footer__tech">React 18 · Vite · Tailwind · Zustand · Dexie · Manifest V3</p>
+      <p class="footer__tech">React 18 · Vite · Tailwind · Zustand · Dexie · Radix UI · Manifest V3</p>
       <a class="footer__gh" href="https://github.com/Michaelooo/chrome-rss" target="_blank" rel="noopener">GitHub</a>
     </div>
-    <p class="footer__copy">开源项目 · 所有数据存储在本地浏览器 · 灵感来自 Feedbro</p>
+    <p class="footer__copy">开源项目 · 所有数据存储在本地浏览器 · 灵感来自 <a class="footer__link" href="https://nodetics.com/feedbro/" target="_blank" rel="noopener noreferrer">Feedbro</a></p>
   </footer>
 
   <script src="app.js"></script>

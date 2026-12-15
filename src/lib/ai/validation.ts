@@ -1,6 +1,7 @@
 import type {
   AttentionAnalysisData,
   BodyTranslationData,
+  DigestItem,
 } from '@/types';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -123,4 +124,113 @@ export function validateAttentionAnalysis(
       skippableBlockIds: filterIds(readingGuide.skippableBlockIds),
     },
   };
+}
+
+export interface DigestCandidate {
+  index: number;
+  articleId: string;
+  title: string;
+  feedTitle: string;
+  feedId: string;
+  link: string;
+  pubDate: number;
+}
+
+const IMPORTANCE_ORDER: Record<DigestItem['importance'], number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
+
+function findMatchingCandidate(
+  entry: Record<string, unknown>,
+  candidates: DigestCandidate[],
+  byId: Map<string, DigestCandidate>,
+  byIndex: Map<number, DigestCandidate>,
+  byLink: Map<string, DigestCandidate>
+): DigestCandidate | undefined {
+  const rawId = typeof entry.articleId === 'string' ? entry.articleId.trim() : '';
+  if (rawId && byId.has(rawId)) return byId.get(rawId);
+
+  if (typeof entry.index === 'number' && Number.isInteger(entry.index) && byIndex.has(entry.index)) {
+    return byIndex.get(entry.index);
+  }
+  if (rawId) {
+    const numMatch = /^#?(\d+)$/.exec(rawId);
+    if (numMatch) {
+      const parsedIdx = Number(numMatch[1]);
+      if (byIndex.has(parsedIdx)) return byIndex.get(parsedIdx);
+    }
+  }
+
+  const rawLink = typeof entry.link === 'string' ? entry.link.trim() : '';
+  if (rawLink && byLink.has(rawLink)) return byLink.get(rawLink);
+
+  const rawTitle = typeof entry.title === 'string' ? entry.title.trim().toLowerCase() : '';
+  if (rawTitle) {
+    return candidates.find(c => {
+      const cTitle = c.title.trim().toLowerCase();
+      return cTitle === rawTitle || (rawTitle.length >= 6 && cTitle.includes(rawTitle));
+    });
+  }
+  return undefined;
+}
+
+export function validateDigestResponse(
+  value: unknown,
+  candidates: DigestCandidate[]
+): { overview: string; themes: string[]; items: DigestItem[] } {
+  const rawItems = Array.isArray(value)
+    ? value
+    : isRecord(value) && Array.isArray(value.items)
+      ? value.items
+      : null;
+  if (!rawItems) throw new Error('每日简报格式无效');
+
+  const overview = isRecord(value) && typeof value.overview === 'string' ? value.overview.trim() : '';
+  const themes = isRecord(value) && Array.isArray(value.themes)
+    ? value.themes.filter((t): t is string => typeof t === 'string' && !!t.trim()).map(t => t.trim()).slice(0, 6)
+    : [];
+
+  const byId = new Map(candidates.map(c => [c.articleId, c]));
+  const byIndex = new Map(candidates.map(c => [c.index, c]));
+  const byLink = new Map(candidates.filter(c => c.link).map(c => [c.link, c]));
+  const seenIds = new Set<string>();
+  const items: DigestItem[] = [];
+
+  for (const raw of rawItems) {
+    if (!isRecord(raw)) continue;
+    const candidate = findMatchingCandidate(raw, candidates, byId, byIndex, byLink);
+    if (!candidate || seenIds.has(candidate.articleId)) continue;
+    seenIds.add(candidate.articleId);
+
+    const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : candidate.title;
+    const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
+    const reason = typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim() : undefined;
+    const tags = Array.isArray(raw.tags)
+      ? raw.tags.filter((t): t is string => typeof t === 'string' && !!t.trim()).map(t => t.trim()).slice(0, 3)
+      : undefined;
+    const importance: DigestItem['importance'] =
+      typeof raw.importance === 'string' && LEVELS.has(raw.importance)
+        ? (raw.importance as DigestItem['importance'])
+        : 'medium';
+
+    items.push({
+      articleId: candidate.articleId,
+      title,
+      originalTitle: candidate.title,
+      summary,
+      reason,
+      tags: tags && tags.length > 0 ? tags : undefined,
+      feedTitle: candidate.feedTitle,
+      feedId: candidate.feedId,
+      importance,
+      link: candidate.link,
+      pubDate: candidate.pubDate,
+    });
+  }
+
+  if (items.length === 0) throw new Error('每日简报格式无效');
+  items.sort((a, b) => IMPORTANCE_ORDER[a.importance] - IMPORTANCE_ORDER[b.importance]);
+  return { overview, themes, items };
 }

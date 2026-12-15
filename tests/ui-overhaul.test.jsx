@@ -11,7 +11,10 @@ import { ContextMenu } from '../src/components/ui/ContextMenu';
 import { dispatchAppCommand, isEditableTarget } from '../src/lib/keyboard';
 import { useTheme } from '../src/lib/use-theme';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: key => key }) }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: key => key }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}));
 vi.mock('react-virtuoso', () => ({
   Virtuoso: React.forwardRef(({ data, itemContent }, _ref) =>
     data.map((article, i) => <React.Fragment key={article.id}>{itemContent(i, article)}</React.Fragment>)
@@ -20,6 +23,14 @@ vi.mock('react-virtuoso', () => ({
 
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    media: '(prefers-color-scheme: dark)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
   vi.stubGlobal(
     'ResizeObserver',
     class ResizeObserver {
@@ -41,6 +52,7 @@ beforeEach(async () => {
     db.articles.clear(),
     db.articleDocuments.clear(),
     db.articleArtifacts.clear(),
+    db.digests.clear(),
     db.settings.clear(),
   ]);
 });
@@ -548,6 +560,482 @@ describe('UI overhaul regressions and interactive features', () => {
       expect(h2s[0].id).toBe('sec');
       expect(h2s[1].id).toBe('sec-2');
     } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('renders a direct GitHub repository link in Toolbar', async () => {
+    const { Toolbar } = await import('../src/components/layout/Toolbar');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Toolbar />));
+      const ghLink = host.querySelector('a[href="https://github.com/Michaelooo/chrome-rss"]');
+      expect(ghLink).toBeTruthy();
+      expect(ghLink.getAttribute('target')).toBe('_blank');
+      expect(ghLink.getAttribute('rel')).toBe('noopener noreferrer');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('resolves DigestView article clicks (even with legacy mismatched articleId) and opens ArticleReader', async () => {
+    const { DigestView } = await import('../src/components/layout/DigestView');
+    const { getLocalDateString } = await import('../src/lib/utils');
+    const today = getLocalDateString();
+    const now = Date.now();
+
+    await db.feeds.add({
+      id: 'feed-digest-1',
+      url: 'https://example.test/digest.xml',
+      title: 'Digest Feed',
+      updateInterval: 30,
+      lastFetchTime: now,
+      lastFetchStatus: 'success',
+      unreadCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.articles.add({
+      id: 'real-art-99',
+      feedId: 'feed-digest-1',
+      title: 'DeepSeek Flash Release',
+      link: 'https://example.test/deepseek-flash',
+      content: '<p>Detailed DeepSeek Flash benchmark body.</p>',
+      pubDate: now,
+      guid: 'real-art-99',
+      isRead: false,
+      isStarred: false,
+      createdAt: now,
+    });
+    await db.digests.add({
+      id: 'digest-today-1',
+      date: today,
+      overview: '今日聚焦大模型推理加速。',
+      themes: ['大模型', '推理'],
+      sourceArticleCount: 12,
+      items: [
+        {
+          articleId: 'legacy-hallucinated-id',
+          title: 'DeepSeek 发布 Flash 模型',
+          originalTitle: 'DeepSeek Flash Release',
+          summary: '推理速度大幅提升。',
+          reason: '代表新一代低延迟推理方向',
+          tags: ['大模型'],
+          feedTitle: 'Digest Feed',
+          feedId: 'feed-digest-1',
+          importance: 'high',
+          link: 'https://example.test/deepseek-flash',
+          pubDate: now,
+        },
+      ],
+      model: 'gpt-4o',
+      generatedAt: now,
+      createdAt: now,
+    });
+
+    await updateSettings({ autoFetchFullContent: false });
+    const loadedSettings = await import('../src/lib/storage/db').then(m => m.getSettings());
+    useAppStore.setState({ settings: loadedSettings, feeds: await db.feeds.toArray() });
+    useAppStore.getState().setUIState({ specialView: 'digest', selectedArticleId: undefined });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          useAppStore.getState().uiState.specialView === 'digest' ? <DigestView /> : <ArticleReader />
+        )
+      );
+      await vi.waitFor(() => expect(host.textContent).toContain('今日聚焦大模型推理加速。'));
+      expect(host.textContent).toContain('DeepSeek 发布 Flash 模型');
+      expect(host.textContent).toContain('代表新一代低延迟推理方向');
+
+      const readBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('阅读正文'));
+      expect(readBtn).toBeTruthy();
+      await act(async () => readBtn.click());
+
+      await vi.waitFor(() => expect(useAppStore.getState().uiState.selectedArticleId).toBe('real-art-99'));
+      expect(useAppStore.getState().uiState.specialView).toBeUndefined();
+
+      await act(async () => root.render(<ArticleReader />));
+      await vi.waitFor(() =>
+        expect(host.querySelector('article')?.textContent).toContain('Detailed DeepSeek Flash benchmark body.')
+      );
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('shows unread indicator on Sidebar daily digest tab and clears it on click', async () => {
+    const { Sidebar } = await import('../src/components/layout/Sidebar');
+    const { getLocalDateString } = await import('../src/lib/utils');
+    localStorage.removeItem('rss-digest-last-seen');
+
+    const today = getLocalDateString();
+    const now = Date.now();
+    await db.digests.add({
+      id: 'digest-sidebar-1',
+      date: today,
+      items: [
+        {
+          articleId: 'a1',
+          title: 'Item 1',
+          summary: 'Summary 1',
+          feedTitle: 'Feed',
+          feedId: 'f1',
+          importance: 'high',
+          link: 'https://example.test/1',
+        },
+        {
+          articleId: 'a2',
+          title: 'Item 2',
+          summary: 'Summary 2',
+          feedTitle: 'Feed',
+          feedId: 'f1',
+          importance: 'medium',
+          link: 'https://example.test/2',
+        },
+      ],
+      model: 'gpt-4o',
+      generatedAt: now,
+      createdAt: now,
+    });
+
+    useAppStore.getState().setUIState({ specialView: undefined, selectedFeedId: undefined });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Sidebar />));
+      await vi.waitFor(() => expect(host.querySelector('[aria-label="今日简报未读"]')).toBeTruthy());
+      const digestBtn = host.querySelector('[title="今日简报已生成"]');
+      expect(digestBtn).toBeTruthy();
+      expect(digestBtn.textContent).toContain('2');
+
+      await act(async () => digestBtn.click());
+      await vi.waitFor(() => expect(host.querySelector('[aria-label="今日简报未读"]')).toBeNull());
+      expect(useAppStore.getState().uiState.specialView).toBe('digest');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('fires only one error toast when clicking 阅读正文 on an unresolvable legacy item', async () => {
+    const { DigestView } = await import('../src/components/layout/DigestView');
+    const { ToastProvider } = await import('../src/components/ui/Toast');
+    const { getLocalDateString } = await import('../src/lib/utils');
+
+    const today = getLocalDateString();
+    const now = Date.now();
+    await db.digests.add({
+      id: 'digest-unresolvable-1',
+      date: today,
+      items: [
+        {
+          articleId: 'missing-id',
+          title: 'Completely Unrelated Missing Title',
+          summary: 'No matching article exists in local storage.',
+          feedTitle: 'Missing Feed',
+          feedId: 'missing-feed',
+          importance: 'high',
+          link: '',
+        },
+      ],
+      model: 'gpt-4o',
+      generatedAt: now,
+      createdAt: now,
+    });
+
+    useAppStore.setState({ feeds: [] });
+    useAppStore.getState().setUIState({ specialView: 'digest', selectedArticleId: undefined });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <ToastProvider>
+            <DigestView />
+          </ToastProvider>
+        )
+      );
+      await vi.waitFor(() => expect(host.textContent).toContain('Completely Unrelated Missing Title'));
+
+      const readBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('阅读正文'));
+      expect(readBtn).toBeTruthy();
+
+      const toastEvents = [];
+      const onToast = e => toastEvents.push(e.detail);
+      window.addEventListener('chrome-rss-toast', onToast);
+      try {
+        await act(async () => readBtn.click());
+        await vi.waitFor(() => {
+          const toasts = [...host.querySelectorAll('li')].filter(el =>
+            el.textContent?.includes('未找到对应的本地文章')
+          );
+          expect(toasts).toHaveLength(1);
+          expect(toasts[0].textContent).toContain('刷新简报');
+        });
+        expect(toastEvents).toHaveLength(1);
+      } finally {
+        window.removeEventListener('chrome-rss-toast', onToast);
+      }
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('fuzzy-matches legacy digest items without link/originalTitle and shows upgrade banner', async () => {
+    const { DigestView } = await import('../src/components/layout/DigestView');
+    const { ArticleReader } = await import('../src/components/layout/ArticleReader');
+    const { getLocalDateString } = await import('../src/lib/utils');
+
+    const today = getLocalDateString();
+    const now = Date.now();
+    await db.feeds.add({
+      id: 'feed-jqzx',
+      url: 'https://example.test/jqzx.xml',
+      title: '机器之心',
+      updateInterval: 30,
+      lastFetchTime: now,
+      lastFetchStatus: 'success',
+      unreadCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.articles.add({
+      id: 'real-jqzx-1',
+      feedId: 'feed-jqzx',
+      title: '深度解析 DeepSeek-V3.1-Flash：Terminal-Bench 评测实测',
+      link: 'https://example.test/deepseek-v31-flash',
+      content: '<p>Full benchmark report for DeepSeek-V3.1-Flash.</p>',
+      pubDate: now,
+      guid: 'real-jqzx-1',
+      isRead: false,
+      isStarred: false,
+      createdAt: now,
+    });
+    await db.digests.add({
+      id: 'digest-legacy-fuzzy-1',
+      date: today,
+      items: [
+        {
+          articleId: 'legacy-1',
+          title: 'DeepSeek 发布开源 Flash 模型，智能体任务表现大幅提升',
+          summary: 'DeepSeek-V3.1-Flash 在 Terminal-Bench 上取得显著提升。',
+          feedTitle: '机器之心',
+          feedId: 'wrong-feed-id',
+          importance: 'high',
+          link: '',
+        },
+      ],
+      model: 'gpt-4o',
+      generatedAt: now,
+      createdAt: now,
+    });
+
+    await updateSettings({ autoFetchFullContent: false });
+    const loadedSettings = await import('../src/lib/storage/db').then(m => m.getSettings());
+    useAppStore.setState({ settings: loadedSettings, feeds: await db.feeds.toArray() });
+    useAppStore.getState().setUIState({ specialView: 'digest', selectedArticleId: undefined });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          useAppStore.getState().uiState.specialView === 'digest' ? <DigestView /> : <ArticleReader />
+        )
+      );
+      await vi.waitFor(() =>
+        expect(host.textContent).toContain('当前为旧版缓存简报，建议重新生成以获取今日总览并精确关联本地原文。')
+      );
+
+      const readBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('阅读正文'));
+      expect(readBtn).toBeTruthy();
+      await act(async () => readBtn.click());
+
+      await vi.waitFor(() => expect(useAppStore.getState().uiState.selectedArticleId).toBe('real-jqzx-1'));
+      await act(async () => root.render(<ArticleReader />));
+      await vi.waitFor(() =>
+        expect(host.querySelector('article')?.textContent).toContain('Full benchmark report for DeepSeek-V3.1-Flash.')
+      );
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('supports PopupApp 3-tab triage, inline preview, mark-all-read with undo, quick-subscribe, and tab reuse', async () => {
+    const { PopupApp, openReaderPage } = await import('../src/pages/popup/PopupApp');
+    const { getLocalDateString } = await import('../src/lib/utils');
+
+    const now = Date.now();
+    const today = getLocalDateString();
+    await db.feeds.add({
+      id: 'popup-feed-1',
+      url: 'https://example.test/popup.xml',
+      title: 'InfoQ',
+      updateInterval: 30,
+      lastFetchTime: now,
+      lastFetchStatus: 'success',
+      unreadCount: 2,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.articles.bulkAdd([
+      {
+        id: 'popup-art-1',
+        feedId: 'popup-feed-1',
+        title: 'A2UI 1.0 Released',
+        link: 'https://example.test/a2ui',
+        description: '<p>Google announces A2UI 1.0 for agentic UIs.</p>',
+        summary: { text: 'AI 提炼：支持双向函数调用。', generatedAt: now },
+        pubDate: now,
+        guid: 'popup-art-1',
+        isRead: false,
+        isStarred: false,
+        createdAt: now,
+      },
+      {
+        id: 'popup-art-2',
+        feedId: 'popup-feed-1',
+        title: 'Starred Deep Dive',
+        link: 'https://example.test/starred',
+        description: '<p>Saved reading notes.</p>',
+        pubDate: now - 1000,
+        guid: 'popup-art-2',
+        isRead: false,
+        isStarred: true,
+        starredAt: now,
+        createdAt: now,
+      },
+    ]);
+    await db.digests.add({
+      id: 'popup-digest-1',
+      date: today,
+      overview: '今日聚焦智能体界面协议。',
+      themes: ['Agent UI'],
+      items: [
+        {
+          articleId: 'popup-art-1',
+          title: 'A2UI 1.0 正式发布',
+          summary: '支持双向函数调用。',
+          feedTitle: 'InfoQ',
+          feedId: 'popup-feed-1',
+          importance: 'high',
+          link: 'https://example.test/a2ui',
+        },
+      ],
+      model: 'gpt-4o',
+      generatedAt: now,
+      createdAt: now,
+    });
+
+    const tabsQuery = vi.fn(async () => [
+      { id: 42, windowId: 7, url: 'chrome-extension://ext-id/index.html' },
+    ]);
+    const tabsUpdate = vi.fn(async () => ({}));
+    const tabsCreate = vi.fn(async () => ({}));
+    const windowsUpdate = vi.fn(async () => ({}));
+    vi.stubGlobal('chrome', {
+      ...globalThis.chrome,
+      runtime: {
+        ...globalThis.chrome?.runtime,
+        getURL: path => `chrome-extension://ext-id/${path}`,
+        openOptionsPage: vi.fn(),
+        sendMessage: vi.fn(),
+      },
+      tabs: { query: tabsQuery, update: tabsUpdate, create: tabsCreate },
+      windows: { update: windowsUpdate },
+      action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn() },
+    });
+
+    await openReaderPage('view=digest');
+    expect(tabsQuery).toHaveBeenCalledWith({ url: 'chrome-extension://ext-id/index.html*' });
+    expect(tabsUpdate).toHaveBeenCalledWith(42, {
+      url: 'chrome-extension://ext-id/index.html#view=digest',
+      active: true,
+    });
+    expect(tabsCreate).not.toHaveBeenCalled();
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<PopupApp />));
+      await vi.waitFor(() => expect(host.textContent).toContain('A2UI 1.0 Released'));
+
+      // Toggle inline preview
+      const previewBtn = host.querySelector('button[aria-label="popup.preview"]');
+      expect(previewBtn).toBeTruthy();
+      await act(async () => previewBtn.click());
+      expect(host.textContent).toContain('AI 提炼：支持双向函数调用。');
+
+      // Toggle quick-subscribe form
+      const quickAddBtn = host.querySelector('button[aria-label="popup.quickAdd"]');
+      await act(async () => quickAddBtn.click());
+      expect(host.querySelector('#popup-quick-add-url')).toBeTruthy();
+
+      // Mark all read and undo
+      const markAllBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('popup.markAllRead'));
+      await act(async () => markAllBtn.click());
+      await vi.waitFor(() => expect(host.textContent).toContain('popup.markedAllRead'));
+      expect((await db.articles.get('popup-art-1')).isRead).toBe(true);
+
+      const undoBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('common.undo'));
+      await act(async () => undoBtn.click());
+      await vi.waitFor(async () => expect((await db.articles.get('popup-art-1')).isRead).toBe(false));
+
+      // Switch tabs via ArrowRight keyboard navigation -> Digest -> Starred
+      const unreadTab = host.querySelector('#popup-tab-unread');
+      await act(async () => {
+        unreadTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+      await vi.waitFor(() => expect(host.textContent).toContain('今日聚焦智能体界面协议。'));
+      expect(host.querySelector('#popup-tab-digest')?.getAttribute('aria-selected')).toBe('true');
+
+      const starredTab = host.querySelector('#popup-tab-starred');
+      await act(async () => starredTab.click());
+      await vi.waitFor(() => expect(host.textContent).toContain('Starred Deep Dive'));
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('parses #view=digest and #view=starred hash deep-links in MainLayout', async () => {
+    const { MainLayout } = await import('../src/components/layout/MainLayout');
+    window.location.hash = '#view=digest';
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<MainLayout />));
+      await vi.waitFor(() => expect(useAppStore.getState().uiState.specialView).toBe('digest'));
+
+      await act(async () => {
+        window.location.hash = '#view=starred';
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      await vi.waitFor(() => {
+        const state = useAppStore.getState().uiState;
+        expect(state.specialView).toBeUndefined();
+        expect(state.filterBy).toBe('starred');
+      });
+    } finally {
+      window.location.hash = '';
       await act(async () => root.unmount());
       host.remove();
     }
