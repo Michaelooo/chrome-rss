@@ -27,7 +27,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { showToast } from '@/components/ui/Toast';
 import { Button } from '@/components/ui/Button';
 import { useAppStore } from '@/store';
-import { cn } from '@/lib/utils';
+import { cn, getLocalDateString } from '@/lib/utils';
 import type { Feed, Folder as FolderType } from '@/types';
 import {
   db,
@@ -35,6 +35,7 @@ import {
   deleteFeed,
   getStarredCount,
   getTodayCount,
+  getDigestByDate,
   markScopeArticlesReadStatus,
   restoreArticlesReadStatus,
 } from '@/lib/storage/db';
@@ -71,6 +72,24 @@ const FOLDER_DEPTH_TINTS = [
   'sidebar-tree-folder-depth-1',
   'sidebar-tree-folder-depth-2',
 ] as const;
+
+const DIGEST_SEEN_STORAGE_KEY = 'rss-digest-last-seen';
+
+function readSeenDigestKey(): string | null {
+  try {
+    return localStorage.getItem(DIGEST_SEEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeSeenDigestKey(key: string): void {
+  try {
+    localStorage.setItem(DIGEST_SEEN_STORAGE_KEY, key);
+  } catch {
+    // ignore storage failures
+  }
+}
 
 function CountBadge({ count, active = false }: { count: number; active?: boolean }) {
   if (count <= 0) return null;
@@ -120,6 +139,12 @@ export const Sidebar: React.FC = () => {
   );
   const [starredCount, setStarredCount] = useState<number>(0);
   const [todayCount, setTodayCount] = useState<number>(0);
+  const [todayDigestMeta, setTodayDigestMeta] = useState<{
+    date: string;
+    generatedAt: number;
+    count: number;
+    unread: boolean;
+  } | null>(null);
   const [showAddFolder, setShowAddFolder] = useState(false);
   const [addSubfolderParent, setAddSubfolderParent] = useState<string | undefined>(undefined);
   const [selectedFeedIds, setSelectedFeedIds] = useState<Set<string>>(() => new Set());
@@ -258,7 +283,29 @@ export const Sidebar: React.FC = () => {
         console.error('Failed to count smart views:', error);
       }
     };
+    const fetchDigestMeta = async () => {
+      try {
+        const today = getLocalDateString();
+        const digest = await getDigestByDate(today);
+        if (!isMounted) return;
+        if (digest && digest.items.length > 0) {
+          const seenKey = `${digest.date}:${digest.generatedAt}`;
+          const isSeen = readSeenDigestKey() === seenKey;
+          setTodayDigestMeta({
+            date: digest.date,
+            generatedAt: digest.generatedAt,
+            count: digest.items.length,
+            unread: !isSeen,
+          });
+        } else {
+          setTodayDigestMeta(null);
+        }
+      } catch (error) {
+        console.error('Failed to inspect today digest:', error);
+      }
+    };
     void fetchCounts();
+    void fetchDigestMeta();
     const unsubscribe = subscribeArticleUpdated(detail => {
       if (typeof detail.updates.isStarred === 'boolean') {
         void getStarredCount().then(count => isMounted && setStarredCount(count));
@@ -267,13 +314,22 @@ export const Sidebar: React.FC = () => {
     const onMessage = (message: { type?: string }) => {
       if (message?.type === 'FEEDS_UPDATED') {
         void fetchCounts();
+      } else if (message?.type === 'DIGEST_UPDATED') {
+        void fetchDigestMeta();
       }
     };
+    const onDigestEvent = () => {
+      void fetchDigestMeta();
+    };
     chrome.runtime?.onMessage?.addListener(onMessage);
+    window.addEventListener('chrome-rss-digest-updated', onDigestEvent);
+    window.addEventListener('chrome-rss-digest-viewed', onDigestEvent);
     return () => {
       isMounted = false;
       unsubscribe();
       chrome.runtime?.onMessage?.removeListener(onMessage);
+      window.removeEventListener('chrome-rss-digest-updated', onDigestEvent);
+      window.removeEventListener('chrome-rss-digest-viewed', onDigestEvent);
     };
   }, []);
 
@@ -519,6 +575,11 @@ export const Sidebar: React.FC = () => {
   };
 
   const handleDigestClick = () => {
+    if (todayDigestMeta) {
+      writeSeenDigestKey(`${todayDigestMeta.date}:${todayDigestMeta.generatedAt}`);
+      setTodayDigestMeta(prev => (prev ? { ...prev, unread: false } : prev));
+      window.dispatchEvent(new CustomEvent('chrome-rss-digest-viewed'));
+    }
     setUIState({
       selectedFeedId: undefined,
       selectedFolderId: undefined,
@@ -1144,9 +1205,29 @@ export const Sidebar: React.FC = () => {
             </button>
 
             {!settings?.disableDailyDigest && (
-              <button type="button" onClick={handleDigestClick} className={navItemClass(isDigestSelected)}>
+              <button
+                type="button"
+                onClick={handleDigestClick}
+                title={todayDigestMeta?.unread ? '今日简报已生成' : undefined}
+                className={navItemClass(isDigestSelected)}
+              >
                 <Newspaper className="w-4 h-4 flex-shrink-0 opacity-80" />
                 <span className="min-w-0 flex-1 text-left truncate">{t('sidebar.dailyDigest')}</span>
+                {todayDigestMeta && (
+                  todayDigestMeta.unread && !isDigestSelected ? (
+                    <span className="inline-flex items-center gap-1 flex-shrink-0">
+                      <span
+                        aria-label="今日简报未读"
+                        className="h-1.5 w-1.5 rounded-full bg-editorial-accent"
+                      />
+                      <span className="tabular-nums inline-flex min-w-[20px] justify-center rounded-full bg-editorial-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-editorial-accent">
+                        {todayDigestMeta.count}
+                      </span>
+                    </span>
+                  ) : (
+                    <CountBadge count={todayDigestMeta.count} active={isDigestSelected} />
+                  )
+                )}
               </button>
             )}
           </nav>

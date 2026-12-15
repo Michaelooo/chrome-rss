@@ -7,10 +7,10 @@ import type {
 } from '@/types';
 import { db, saveArticleDocument } from '@/lib/storage/db';
 import { LruCache } from '@/lib/utils';
-import { recoverLazyMedia, resolveArticleUrls } from './media';
+import { recoverLazyMedia, removeTrackingPixels, resolveArticleUrls } from './media';
 import { sanitizeArticleHtml } from './sanitize';
 
-export const ARTICLE_DOCUMENT_PIPELINE_VERSION = 1;
+export const ARTICLE_DOCUMENT_PIPELINE_VERSION = 2;
 
 const ENTITY_TAG_PATTERN = /&lt;\s*(\/?\s*(?:img|br|hr|source|video|audio|picture|figure|figcaption|p|div|span|a|table|tbody|thead|tfoot|tr|td|th|ul|ol|li|h[1-6]|blockquote|pre|code|em|strong|b|i|u|s|del|ins|mark|sub|sup|iframe)\b)([^]*?)&gt;/gi;
 const BLOCK_SELECTOR = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,figcaption,td,th';
@@ -176,15 +176,91 @@ export function buildTranslatedDocumentHtml(
   return container.innerHTML;
 }
 
+function findFirstMeaningfulElement(root: Element): Element | null {
+  let current: Element | null = root;
+  // Drill down at most 3 single-wrapper levels (e.g. Readability's #readability-page-1 > div)
+  for (let depth = 0; depth < 3 && current; depth += 1) {
+    const firstChild: Element | undefined = Array.from(current.children).find(
+      child => normalizeText(child.textContent || '') !== '' || child.querySelector('img, video, iframe, table, pre') !== null
+    );
+    if (!firstChild) return null;
+    if (firstChild.tagName === 'H1') return firstChild;
+    if (firstChild.tagName === 'DIV' && current.children.length === 1) {
+      current = firstChild;
+      continue;
+    }
+    return firstChild;
+  }
+  return null;
+}
+
+function normalizeArticleDom(container: HTMLElement, articleTitle: string): void {
+  // 1. Strip duplicate leading title heading matching article.title
+  const normalizedTitle = normalizeText(articleTitle).toLowerCase();
+  if (normalizedTitle) {
+    const firstEl = findFirstMeaningfulElement(container);
+    if (
+      firstEl &&
+      firstEl.tagName === 'H1' &&
+      normalizeText(firstEl.textContent || '').toLowerCase() === normalizedTitle
+    ) {
+      firstEl.remove();
+    }
+  }
+
+  // 2. Remove empty spacer paragraphs
+  container.querySelectorAll('p').forEach(p => {
+    if (
+      normalizeText(p.textContent || '') === '' &&
+      p.querySelector('img, picture, video, audio, iframe, hr, table, pre, code') === null
+    ) {
+      p.remove();
+    }
+  });
+
+  // 3. Collapse runs of 3+ consecutive <br> nodes down to at most 2
+  container.querySelectorAll('p, div, section, article, blockquote, li').forEach(parent => {
+    let brRun = 0;
+    for (const node of Array.from(parent.childNodes)) {
+      if (node.nodeType === Node.TEXT_NODE && !(node.textContent || '').trim()) {
+        continue;
+      }
+      if (node instanceof HTMLElement && node.tagName === 'BR') {
+        brRun += 1;
+        if (brRun > 2) {
+          node.remove();
+        }
+      } else {
+        brRun = 0;
+      }
+    }
+  });
+
+  // 4. Wrap top-level tables in an accessible horizontal scroll region
+  container.querySelectorAll('table').forEach(table => {
+    if (table.closest('.article-table-wrapper')) return;
+    if (table.parentElement?.closest('table')) return;
+    const wrapper = container.ownerDocument.createElement('div');
+    wrapper.className = 'article-table-wrapper';
+    wrapper.setAttribute('tabindex', '0');
+    wrapper.setAttribute('role', 'region');
+    wrapper.setAttribute('aria-label', 'Data table');
+    table.parentNode?.insertBefore(wrapper, table);
+    wrapper.appendChild(table);
+  });
+}
+
 export async function buildArticleDocument(article: Article): Promise<ArticleDocument | null> {
   const selected = selectArticleContent(article);
   if (!selected) return null;
 
   const container = document.createElement('div');
   container.innerHTML = selected.html.replace(ENTITY_TAG_PATTERN, '<$1$2>');
+  removeTrackingPixels(container);
   const mediaStats = recoverLazyMedia(container);
   if (article.link) resolveArticleUrls(container, article.link);
   container.innerHTML = sanitizeArticleHtml(container.innerHTML);
+  normalizeArticleDom(container, article.title);
 
   const blocks = await assignBlocks(container);
   const normalizedText = blocks.map(block => `${block.type}\n${block.text}`).join('\n\n');

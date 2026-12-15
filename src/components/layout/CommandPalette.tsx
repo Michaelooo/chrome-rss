@@ -19,12 +19,13 @@ import {
   Rows3,
   LayoutGrid,
   Keyboard,
+  ExternalLink,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/store';
 import { FeedIcon } from '@/components/ui/FeedIcon';
 import { dispatchAppCommand } from '@/lib/keyboard';
-import { cn } from '@/lib/utils';
+import { cn, GITHUB_REPO_URL } from '@/lib/utils';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -155,6 +156,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onOpenChan
         icon: <Settings className="h-4 w-4" />,
         keywords: 'settings options preferences 设置 偏好',
         onSelect: () => chrome.runtime?.openOptionsPage?.(),
+      },
+      {
+        id: 'action-github',
+        group: 'actions',
+        label: t('toolbar.githubRepo'),
+        icon: <ExternalLink className="h-4 w-4" />,
+        keywords: 'github repo repository source open source issue star 仓库 源码 开源',
+        onSelect: () => window.open(GITHUB_REPO_URL, '_blank', 'noopener,noreferrer'),
       },
     ];
 

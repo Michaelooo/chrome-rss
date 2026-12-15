@@ -1,6 +1,8 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
+export const GITHUB_REPO_URL = 'https://github.com/Michaelooo/chrome-rss';
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }

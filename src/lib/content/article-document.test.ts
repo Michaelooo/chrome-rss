@@ -66,4 +66,42 @@ describe('buildArticleDocument', () => {
     expect(html).toContain('T:First');
     expect(html).toContain('T:Cell');
   });
+
+  it('recovers svg placeholders, strips tracking pixels, deduplicates leading title, cleans spacers, wraps tables, and preserves ids', async () => {
+    const doc = await buildArticleDocument(
+      article({
+        title: 'Deep Dive Into Streams',
+        content: `
+          <h1>Deep Dive Into Streams</h1>
+          <p>&nbsp;</p>
+          <p>First line<br><br><br><br>Second line</p>
+          <img src="data:image/svg+xml;utf8,<svg></svg>" data-actualsrc="/img/cover.png" alt="Cover">
+          <img src="https://pixel.wp.com/b.gif" width="1" height="1" alt="">
+          <table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>Row</td></tr></tbody></table>
+          <p id="footnote-1">Footnote text</p>
+        `,
+      })
+    );
+
+    expect(doc).not.toBeNull();
+    const parsed = new DOMParser().parseFromString(doc!.canonicalHtml, 'text/html');
+
+    // Duplicate leading H1 matching article.title is removed
+    expect(parsed.querySelectorAll('h1')).toHaveLength(0);
+    // Empty spacer <p>&nbsp;</p> is removed
+    expect(Array.from(parsed.querySelectorAll('p')).some(p => p.textContent?.trim() === '')).toBe(false);
+    // 4 consecutive <br> collapsed to 2
+    expect(parsed.querySelectorAll('br')).toHaveLength(2);
+    // SVG placeholder recovered from data-actualsrc
+    const imgs = parsed.querySelectorAll('img');
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0].getAttribute('src')).toBe('https://example.com/img/cover.png');
+    // Table wrapped in accessible scroll region
+    const wrapper = parsed.querySelector('.article-table-wrapper');
+    expect(wrapper?.getAttribute('role')).toBe('region');
+    expect(wrapper?.getAttribute('tabindex')).toBe('0');
+    expect(wrapper?.querySelector('table')).toBeTruthy();
+    // id preserved for internal #anchor links
+    expect(parsed.querySelector('#footnote-1')?.textContent).toBe('Footnote text');
+  });
 });

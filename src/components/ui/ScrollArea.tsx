@@ -19,7 +19,7 @@ export const ScrollArea = React.forwardRef<
   >
     <ScrollAreaPrimitive.Viewport
       ref={viewportRef}
-      className={cn('h-full w-full rounded-[inherit] editorial-scroll', viewportClassName)}
+      className={cn('h-full w-full rounded-[inherit] editorial-scroll [&>div]:!block', viewportClassName)}
     >
       {children}
     </ScrollAreaPrimitive.Viewport>

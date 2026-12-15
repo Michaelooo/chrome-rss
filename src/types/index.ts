@@ -211,6 +211,9 @@ export interface FeedEnclosure {
 export interface Digest {
   id: string;
   date: string;
+  overview?: string;
+  themes?: string[];
+  sourceArticleCount?: number;
   items: DigestItem[];
   model: string;
   aiProviderId?: string;
@@ -223,11 +226,15 @@ export interface Digest {
 export interface DigestItem {
   articleId: string;
   title: string;
+  originalTitle?: string;
   summary: string;
+  reason?: string;
+  tags?: string[];
   feedTitle: string;
   feedId: string;
   importance: 'high' | 'medium' | 'low';
   link: string;
+  pubDate?: number;
 }
 
 export interface ArticleTranslation {
@@ -323,6 +330,7 @@ export interface Settings {
   aiPrimaryProviderName: string;
   aiFallbackProviders: AIProviderSettings[];
   aiAutoSummarize: boolean;
+  aiAutoDigest?: boolean;
   aiAttentionAnalysisEnabled: boolean;
   aiAutoAnalyzeOnOpen: boolean;
   showAttentionHighlights: boolean;

@@ -147,18 +147,21 @@ export const ArticleList: React.FC = () => {
     return map;
   }, [feeds]);
 
-  const feedTitleMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const feed of feeds) {
-      map.set(feed.id, feed.title || feed.url);
-    }
-    return map;
-  }, [feeds]);
+  const feedsRef = useRef(feeds);
+  feedsRef.current = feeds;
 
   const feedIdentityKey = useMemo(
     () => feeds.map(feed => `${feed.id}:${feed.title || feed.url || ''}`).join('|'),
     [feeds]
   );
+
+  const feedTitleMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const feed of feedsRef.current) {
+      map.set(feed.id, feed.title || feed.url);
+    }
+    return map;
+  }, [feedIdentityKey]);
 
   const currentScope = useMemo<ArticleQueryScope>(
     () => ({
@@ -222,10 +225,15 @@ export const ArticleList: React.FC = () => {
       setItems(projected);
       setHasMore(result.hasMore);
 
-      // 不在这里清空 selectedArticleId。
-      // 在「未读」模式下点开文章会立刻把它标为已读并从列表中移除，
-      // 若此时清空选择，右侧阅读器会一闪而过；阅读器应继续显示已选文章，
-      // 只有用户主动切换视图/筛选时才清空。
+      // 未读模式下文章被筛掉时不要清空选中，否则右侧阅读器会一闪而过；
+      // 只有文章确实被删除（数据库里也不存在）时才清空选择。
+      const selectedId = useAppStore.getState().uiState.selectedArticleId;
+      if (selectedId && !projected.some(item => item.id === selectedId) && !result.hasMore) {
+        const stillExists = await db.articles.get(selectedId);
+        if (seq === loadSeqRef.current && !stillExists) {
+          setUIState({ selectedArticleId: undefined });
+        }
+      }
     } catch (error) {
       console.error('Failed to load articles:', error);
     } finally {
@@ -1096,6 +1104,50 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
     }
 
     // Default Editorial List View
+    const hasTopMeta = Boolean(feedTitle || article.author);
+    const hasTagsOrAi = Boolean(article.summaryText || article.tags.length > 0);
+    const showFooterRow = !hasTopMeta || hasTagsOrAi;
+
+    const quickActions = (
+      <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 flex-shrink-0">
+        <button
+          type="button"
+          onClick={handleStar}
+          aria-label="Star"
+          className="rounded p-0.5 text-ink-muted hover:bg-surface-elevated hover:text-amber-500"
+        >
+          <Star
+            className={cn(
+              'h-3.5 w-3.5',
+              article.isStarred && 'fill-amber-500 text-amber-500'
+            )}
+          />
+        </button>
+        <button
+          type="button"
+          onClick={handleRead}
+          title={article.isRead ? markUnreadLabel : markReadLabel}
+          className="rounded p-0.5 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary"
+        >
+          {article.isRead ? (
+            <Mail className="h-3.5 w-3.5" />
+          ) : (
+            <MailOpen className="h-3.5 w-3.5" />
+          )}
+        </button>
+        {article.link && (
+          <button
+            type="button"
+            onClick={handleOpenExternal}
+            aria-label="Open original"
+            className="rounded p-0.5 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    );
+
     return (
       <div
         onClick={() => onSelect(article)}
@@ -1124,8 +1176,8 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
           </div>
 
           <div className="min-w-0 flex-1">
-            {(feedTitle || article.author) && (
-              <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+            {hasTopMeta && (
+              <div className="mb-1 flex min-h-[18px] items-center justify-between gap-2 text-[11px] text-ink-muted">
                 <div className="min-w-0 flex items-center gap-1.5">
                   {showFeedIcon && feedTitle && (
                     <FeedIcon favicon={feedFavicon} title={feedTitle} size="xs" />
@@ -1134,9 +1186,18 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
                     {feedTitle || article.author}
                   </span>
                 </div>
-                <span className="tabular-nums flex-shrink-0">
-                  {formatRelativeTime(article.pubDate)}
-                </span>
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  {downloadButton}
+                  <div className="flex items-center gap-1.5 group-hover:hidden group-focus-within:hidden">
+                    {article.isStarred && (
+                      <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                    )}
+                    <span className="tabular-nums">
+                      {formatRelativeTime(article.pubDate)}
+                    </span>
+                  </div>
+                  {quickActions}
+                </div>
               </div>
             )}
 
@@ -1159,74 +1220,46 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
               </p>
             )}
 
-            <div className="mt-1.5 flex items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1 min-w-0">
-                {!feedTitle && !article.author && (
-                  <span className="tabular-nums text-[11px] text-ink-muted">
-                    {formatRelativeTime(article.pubDate)}
-                  </span>
-                )}
-                {article.summaryText && (
-                  <span className="inline-flex items-center gap-0.5 rounded-full bg-editorial-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-editorial-accent">
-                    <Sparkles className="h-2.5 w-2.5" /> AI
-                  </span>
-                )}
-                {article.tags.slice(0, 3).map(tag => (
-                  <span
-                    key={tag}
-                    className="rounded-full bg-surface-rail px-2 py-0.5 text-[10px] text-ink-muted"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
 
-              <div className="flex items-center gap-0.5 flex-shrink-0">
-                {downloadButton}
-                <div
-                  className={cn(
-                    'flex items-center gap-0.5 transition-opacity',
-                    article.isStarred || Boolean(downloadButton)
-                      ? 'opacity-100'
-                      : 'opacity-0 group-hover:opacity-100'
+            {showFooterRow && (
+              <div className="mt-1.5 flex min-h-[18px] items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1 min-w-0">
+                  {!hasTopMeta && (
+                    <span className="tabular-nums text-[11px] text-ink-muted">
+                      {formatRelativeTime(article.pubDate)}
+                    </span>
                   )}
-                >
-                  <button
-                    type="button"
-                    onClick={handleStar}
-                    className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-amber-500"
-                  >
-                    <Star
-                      className={cn(
-                        'h-3.5 w-3.5',
-                        article.isStarred && 'fill-amber-500 text-amber-500'
-                      )}
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRead}
-                    title={article.isRead ? markUnreadLabel : markReadLabel}
-                    className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary"
-                  >
-                    {article.isRead ? (
-                      <Mail className="h-3.5 w-3.5" />
-                    ) : (
-                      <MailOpen className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                  {article.link && (
-                    <button
-                      type="button"
-                      onClick={handleOpenExternal}
-                      className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary"
+                  {article.summaryText && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-editorial-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-editorial-accent">
+                      <Sparkles className="h-2.5 w-2.5" /> AI
+                    </span>
+                  )}
+                  {article.tags.slice(0, 3).map(tag => (
+                    <span
+                      key={tag}
+                      className="rounded-full bg-surface-rail px-2 py-0.5 text-[10px] text-ink-muted"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </button>
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-0.5 flex-shrink-0">
+                  {downloadButton}
+                  {!hasTopMeta && (
+                    <>
+                      {article.isStarred && (
+                        <div className="flex items-center flex-shrink-0 group-hover:hidden group-focus-within:hidden">
+                          <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                        </div>
+                      )}
+                      {quickActions}
+                    </>
                   )}
                 </div>
+
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>

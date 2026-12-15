@@ -171,11 +171,14 @@ export const useAppStore = create<AppStore>((set) => ({
           return false;
         }
       })();
+      const hasDeepLinkHash =
+        typeof window !== 'undefined' &&
+        /^#(article|view)=/.test(window.location.hash);
       set((state) => ({
         settings,
         uiState: {
           ...state.uiState,
-          filterBy: settings.defaultArticleFilter ?? 'all',
+          filterBy: hasDeepLinkHash ? state.uiState.filterBy : (settings.defaultArticleFilter ?? 'all'),
           viewMode: !hasStoredView && settings.compactView ? 'compact' : state.uiState.viewMode,
         },
       }));

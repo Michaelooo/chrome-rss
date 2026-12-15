@@ -17,7 +17,7 @@ import { ImportExportDialog } from '@/components/feed/ImportExportDialog';
 import { StorageManagementDialog } from '@/components/feed/StorageManagementDialog';
 import { useAppStore } from '@/store';
 import { dispatchAppCommand, subscribeAppCommand } from '@/lib/keyboard';
-import { cn } from '@/lib/utils';
+import { cn, GITHUB_REPO_URL } from '@/lib/utils';
 
 export const Toolbar: React.FC = () => {
   const { t } = useTranslation();
@@ -203,6 +203,21 @@ export const Toolbar: React.FC = () => {
           >
             <Settings className="w-3.5 h-3.5" />
           </Button>
+
+          <span className="mx-0.5 h-4 w-px bg-hairline" />
+
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t('toolbar.githubRepo')}
+            aria-label={t('toolbar.githubRepo')}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.73.5.5 5.73.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.08 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.79 0c2.2-1.49 3.18-1.18 3.18-1.18.63 1.6.23 2.78.11 3.08.75.81 1.2 1.84 1.2 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5z" />
+            </svg>
+          </a>
         </div>
       </header>
 
