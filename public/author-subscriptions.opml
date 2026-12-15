@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>RSS Reader Author Preset Subscriptions</title>
+    <dateCreated>Mon, 14 Dec 2026 08:11:30 GMT</dateCreated>
+    <dateModified>Mon, 14 Dec 2026 08:11:30 GMT</dateModified>
+  </head>
+  <body>
+    <!-- AI 资讯 -->
+    <outline text="AI 资讯">
+      <outline type="rss" text="机器之心" title="机器之心" xmlUrl="https://plink.anyfeeder.com/weixin/almosthuman2014" htmlUrl="http://weixin.sogou.com/weixin?type=1&amp;s_from=input&amp;query=%E6%9C%BA%E5%99%A8%E4%B9%8B%E5%BF%83" description="专业的人工智能媒体和产业服务平台" />
+      <outline type="rss" text="量子位" title="量子位" xmlUrl="https://www.qbitai.com/feed" htmlUrl="https://www.qbitai.com" description="追踪人工智能新趋势，报道科技行业新突破" />
+      <outline type="rss" text="微软研究院AI头条" title="微软研究院AI头条" xmlUrl="https://plink.anyfeeder.com/weixin/MSRAsia" htmlUrl="http://weixin.sogou.com/weixin?type=1&amp;s_from=input&amp;query=%E5%BE%AE%E8%BD%AF%E7%A0%94%E7%A9%B6%E9%99%A2AI%E5%A4%B4%E6%9D%A1" description="专注科研18年，盛产黑科技" />
+      <outline type="rss" text="AI Daily · yeekal.com" title="AI Daily · yeekal.com" xmlUrl="https://yeekal.com/rss/daily.xml" htmlUrl="https://yeekal.com/" description="筛选值得关注的 AI 信号 · 早报 8:00 / 晚报 17:00 · LLM 评分准入" />
+      <outline type="rss" text="智谱" title="智谱" xmlUrl="https://wechat2rss.bestblogs.dev/feed/433d2134dca54d80804daf32e8be546155be3300.xml" htmlUrl="https://wechat2rss.bestblogs.dev/feed/433d2134dca54d80804daf32e8be546155be3300.xml" description="让机器像人一样思考 (wechat feed made by @ttttmr https://wechat2rss.xlab.app)" />
+      <outline type="rss" text="机器之心SOTA" title="机器之心SOTA" xmlUrl="https://wechat2rss.bestblogs.dev/feed/2f520471856d56c7b3a95cd09eb777149b32828a.xml" htmlUrl="https://wechat2rss.bestblogs.dev/feed/2f520471856d56c7b3a95cd09eb777149b32828a.xml" description="追踪 AI 开源进展，探索先进开发实践。 (wechat feed made by @ttttmr https://wechat2rss.xlab.app)" />
+      <outline type="rss" text="月之暗面 Kimi" title="月之暗面 Kimi" xmlUrl="https://wechat2rss.bestblogs.dev/feed/c5c43d4bc17bae656763859ed0903bb6314ec6fe.xml" htmlUrl="https://wechat2rss.bestblogs.dev/feed/c5c43d4bc17bae656763859ed0903bb6314ec6fe.xml" description="Kimi 致力于寻求将能源转化为智能的最优解。用户和开发者可通过 kimi.com、Kimi app、Kimi Work、Kimi Code 及Kimi API 探索先进的 Kimi K3 等模型。 (wechat feed made by @ttttmr https://wechat2rss.xlab.app)" />
+      <outline type="rss" text="莫尔索随笔" title="莫尔索随笔" xmlUrl="https://liduos.com/atom.xml" htmlUrl="https://liduos.com/" description="欢迎来到莫尔索随笔，这里是我的数字实验室，也是一个关于成长与好奇心的长期主义计划。" />
+      <outline type="rss" text="潮流周刊" title="潮流周刊" xmlUrl="https://weekly.tw93.fun/rss.xml" htmlUrl="https://weekly.tw93.fun/" description="记录工程师 Tw93 的不枯燥生活" />
+      <outline type="rss" text="AIGC Weekly" title="AIGC Weekly" xmlUrl="https://quaily.com/op7418/feed/atom" htmlUrl="https://quaily.com/op7418/feed/atom" description="作者歸藏：AI产品、AI艺术家、AI图像及视频专家、多家AI产品顾问、丰富的AI产品实践经验。" />
+      <outline type="rss" text="AI情报局" title="AI情报局" xmlUrl="https://rss.bz/feed-zh.xml" htmlUrl="https://rss.bz" />
+    </outline>
+
+    <!-- 前端技术 -->
+    <outline text="前端技术">
+      <outline type="rss" text="React Status" title="React Status" xmlUrl="https://cprss.s3.amazonaws.com/react.statuscode.com.xml" htmlUrl="https://react.statuscode.com/" description="A weekly roundup of the latest React and React Native links and tutorials." />
+      <outline type="rss" text="JavaScript Weekly" title="JavaScript Weekly" xmlUrl="https://cprss.s3.amazonaws.com/javascriptweekly.com.xml" htmlUrl="https://javascriptweekly.com/" description="A newsletter of JavaScript articles, news and cool projects" />
+      <outline type="rss" text="CSS-Tricks" title="CSS-Tricks" xmlUrl="https://css-tricks.com/feed/" htmlUrl="https://css-tricks.com" description="A learning community for front-end designers and developers" />
+      <outline type="rss" text="张鑫旭-鑫空间-鑫生活" title="张鑫旭-鑫空间-鑫生活" xmlUrl="https://www.zhangxinxu.com/wordpress/feed/" htmlUrl="https://www.zhangxinxu.com/wordpress" description="it's my whole life!" />
+      <outline type="rss" text="overreacted — A blog by Dan Abramov" title="overreacted — A blog by Dan Abramov" xmlUrl="https://overreacted.io/rss.xml" htmlUrl="https://overreacted.io/" description="A blog by Dan Abramov" />
+      <outline type="rss" text="Web Dev Simplified Blog" title="Web Dev Simplified Blog" xmlUrl="https://blog.webdevsimplified.com/rss.xml" htmlUrl="https://blog.webdevsimplified.com/" description="In depth articles with interactive examples about every web dev topic." />
+      <outline type="rss" text="蚊子的前端博客" title="蚊子的前端博客" xmlUrl="https://www.xiabingbao.com/atom.xml" htmlUrl="https://www.xiabingbao.com" description="蚊子在前端开发工作中的总结，梳理思路，沉淀自己；学习新技术，记录过程，也可以帮助和我一样的同学更快的学习，分享" />
+    </outline>
+
+    <!-- 技术团队/大厂 -->
+    <outline text="技术团队/大厂">
+      <outline type="rss" text="美团 · 技术团队" title="美团 · 技术团队" xmlUrl="https://tech.meituan.com/feed/" htmlUrl="https://tech.meituan.com/" description="美团技术团队|前端|后端|IOS|安卓|客户端" />
+      <outline type="rss" text="Netflix TechBlog - Medium" title="Netflix TechBlog - Medium" xmlUrl="https://netflixtechblog.com/feed" htmlUrl="https://netflixtechblog.com?source=rss----2615bd06b42e---4" description="Learn about Netflix’s world class engineering efforts, company culture, product developments and more. - Medium" />
+      <outline type="rss" text="AI" title="AI" xmlUrl="https://blog.google/innovation-and-ai/technology/ai/rss/" htmlUrl="https://blog.google/innovation-and-ai/technology/ai/" description="AI" />
+      <outline type="rss" text="The latest research from Google" title="The latest research from Google" xmlUrl="https://research.google/blog/rss/" htmlUrl="https://research.google/blog/" />
+    </outline>
+
+    <!-- 个人博客 -->
+    <outline text="个人博客">
+      <outline type="rss" text="阮一峰的网络日志" title="阮一峰的网络日志" xmlUrl="http://www.ruanyifeng.com/blog/atom.xml" htmlUrl="http://www.ruanyifeng.com/blog/" description="Ruan YiFeng's Blog" />
+      <outline type="rss" text="唐巧的博客" title="唐巧的博客" xmlUrl="https://blog.devtang.com/atom.xml" htmlUrl="https://blog.devtang.com/" description="记录下自己学习的点滴" />
+      <outline type="rss" text="海涛" title="海涛" xmlUrl="https://taoshu.in/feed.xml" htmlUrl="https://tao.zz.ac" />
+      <outline type="rss" text="Blog | Phodal - A Growth Engineer" title="Blog | Phodal - A Growth Engineer" xmlUrl="https://www.phodal.com/blog/feeds/rss/" htmlUrl="http://www.phodal.com/blog/" description="Blog" />
+    </outline>
+
+    <!-- 综合技术/社区 -->
+    <outline text="综合技术/社区">
+      <outline type="rss" text="少数派" title="少数派" xmlUrl="https://sspai.com/feed" htmlUrl="https://sspai.com" description="少数派致力于更好地运用数字产品或科学方法，帮助用户提升工作效率和生活品质" />
+      <outline type="rss" text="爱范儿" title="爱范儿" xmlUrl="https://www.ifanr.com/feed" htmlUrl="https://www.ifanr.com?utm_source=rss&amp;utm_medium=rss&amp;utm_campaign" description="关注明日产品的数字潮牌" />
+      <outline type="rss" text="InfoQ - 促进软件开发领域知识与创新的传播" title="InfoQ - 促进软件开发领域知识与创新的传播" xmlUrl="https://www.infoq.cn/feed" htmlUrl="https://www.infoq.cn" description="InfoQ 是一个实践驱动的社区资讯站点，致力于促进软件开发领域知识与创新的传播。" />
+      <outline type="rss" text="HelloGitHub 月刊" title="HelloGitHub 月刊" xmlUrl="https://hellogithub.com/rss" htmlUrl="https://hellogithub.com" description="HelloGitHub 是一个分享有趣、 入门级开源项目的平台。 希望大家能够在这里找到编程的快乐、 轻松搞定问题的技术方案、 大呼过瘾的开源神器， 顺其自然地开启开源之旅。" />
+      <outline type="rss" text="Articles on Smashing Magazine — For Web Designers And Developers" title="Articles on Smashing Magazine — For Web Designers And Developers" xmlUrl="https://www.smashingmagazine.com/feed/" htmlUrl="https://www.smashingmagazine.com/" description="Recent content in Articles on Smashing Magazine — For Web Designers And Developers" />
+      <outline type="rss" text="Node Weekly" title="Node Weekly" xmlUrl="https://cprss.s3.amazonaws.com/nodeweekly.com.xml" htmlUrl="https://nodeweekly.com/" description="A free, once–weekly e-mail round-up of Node.js news and articles." />
+      <outline type="rss" text="Linux Tips, Tricks and Tutorials on Linuxize" title="Linux Tips, Tricks and Tutorials on Linuxize" xmlUrl="https://linuxize.com/index.xml" htmlUrl="https://linuxize.com/" description="Recent content in Linux Tips, Tricks and Tutorials on Linuxize" />
+    </outline>
+
+    <!-- 潜水的老登 -->
+    <outline text="潜水的老登">
+      <outline type="rss" text="Paul Irish" title="Paul Irish" xmlUrl="http://feeds.feedburner.com/paul-irish?format=xml" htmlUrl="https://paulirish.com/" />
+      <outline type="rss" text="面向信仰编程" title="面向信仰编程" xmlUrl="https://draveness.me/feed.xml" htmlUrl="https://draven.co/" description="面向信仰编程" />
+      <outline type="rss" text="字节跳动技术团队官方博客" title="字节跳动技术团队官方博客" xmlUrl="https://blog.csdn.net/ByteDanceTech/rss/list" htmlUrl="https://blog.csdn.net/ByteDanceTech" />
+      <outline type="rss" text="AlloyTeam" title="AlloyTeam" xmlUrl="http://www.alloyteam.com/feed/" htmlUrl="http://www.alloyteam.com" description="腾讯全端 AlloyTeam 团队 Blog" />
+      <outline type="rss" text="前端精读评论 - 知乎专栏" title="前端精读评论 - 知乎专栏" xmlUrl="https://rss.lilydjwg.me/zhihuzhuanlan/FrontendPerusal" htmlUrl="https://zhuanlan.zhihu.com/FrontendPerusal" />
+    </outline>
+  </body>
+</opml>

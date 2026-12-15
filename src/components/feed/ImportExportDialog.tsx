@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Upload, Download, X, FileText, Sparkles } from 'lucide-react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { Upload, Download, X, FileText, Sparkles, UserCheck, ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -154,13 +155,15 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
     }
   };
 
-  const handleDefaultImport = async () => {
+  const handlePresetImport = async (
+    filename: 'default-subscriptions.opml' | 'author-subscriptions.opml'
+  ) => {
     setImporting(true);
     setImportError(null);
     setImportStats(null);
 
     try {
-      const url = chrome.runtime.getURL('default-subscriptions.opml');
+      const url = chrome.runtime.getURL(filename);
       const res = await fetch(url);
       if (!res.ok) throw new Error(t('importExport.loadDefaultFailed'));
       const text = await res.text();
@@ -261,16 +264,57 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
                     >
                       {importing ? t('importExport.importing') : t('importExport.selectFile')}
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleDefaultImport}
-                      disabled={importing}
-                    >
-                      <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                      {t('importExport.defaultImport')}
-                    </Button>
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger asChild>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={importing}
+                        >
+                          <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                          {t('importExport.importPreset')}
+                          <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-70" />
+                        </Button>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Portal>
+                        <DropdownMenu.Content
+                          align="start"
+                          sideOffset={6}
+                          className="z-[60] w-64 rounded-xl border border-hairline-strong bg-surface-elevated p-1.5 shadow-xl"
+                        >
+                          <DropdownMenu.Item
+                            onSelect={() => void handlePresetImport('author-subscriptions.opml')}
+                            className="flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-surface-hover focus:bg-surface-hover"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-xs font-medium text-ink-primary">
+                                <UserCheck className="h-3.5 w-3.5 text-editorial-accent flex-shrink-0" />
+                                {t('importExport.authorPreset')}
+                              </span>
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-editorial-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-editorial-accent">
+                                🔥 {t('importExport.recommended')}
+                              </span>
+                            </div>
+                            <span className="pl-5 text-[11px] text-ink-muted">
+                              {t('importExport.authorPresetDesc')}
+                            </span>
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Item
+                            onSelect={() => void handlePresetImport('default-subscriptions.opml')}
+                            className="mt-0.5 flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-surface-hover focus:bg-surface-hover"
+                          >
+                            <span className="flex items-center gap-1.5 text-xs font-medium text-ink-primary">
+                              <Sparkles className="h-3.5 w-3.5 text-ink-muted flex-shrink-0" />
+                              {t('importExport.defaultPresetTitle')}
+                            </span>
+                            <span className="pl-5 text-[11px] text-ink-muted">
+                              {t('importExport.defaultPresetDesc')}
+                            </span>
+                          </DropdownMenu.Item>
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Portal>
+                    </DropdownMenu.Root>
                     <Input
                       ref={fileInputRef}
                       type="file"

@@ -57,19 +57,42 @@ export const MainLayout: React.FC = () => {
     void reconcileUnreadCountsOnce().then(reconciled => {
       if (reconciled) void loadFeeds();
     });
+    chrome.runtime?.sendMessage?.({ type: 'ENSURE_DAILY_DIGEST' }, () => {
+      void chrome.runtime?.lastError;
+    });
   }, [loadFeeds, loadFolders, loadSettings]);
 
-  // Parse #article=<id> deep-links from Popup
+  // Parse #article=<id> and #view=(digest|starred|unread|today) deep-links from Popup
   useEffect(() => {
     const syncHashArticle = () => {
-      const match = /^#article=([^&]+)/.exec(window.location.hash);
-      if (match?.[1]) {
-        const articleId = decodeURIComponent(match[1]);
+      const hash = window.location.hash;
+      const articleMatch = /^#article=([^&]+)/.exec(hash);
+      if (articleMatch?.[1]) {
+        const articleId = decodeURIComponent(articleMatch[1]);
         setUIState({
           selectedArticleId: articleId,
           specialView: undefined,
           filterBy: 'all',
         });
+        return;
+      }
+
+      const viewMatch = /^#view=(digest|starred|unread|today)(?:&|$)/.exec(hash);
+      if (viewMatch?.[1]) {
+        const view = viewMatch[1] as 'digest' | 'starred' | 'unread' | 'today';
+        if (view === 'digest') {
+          setUIState({
+            specialView: 'digest',
+            selectedArticleId: undefined,
+          });
+        } else {
+          setUIState({
+            specialView: undefined,
+            filterBy: view,
+            selectedFeedId: undefined,
+            selectedFolderId: undefined,
+          });
+        }
       }
     };
     syncHashArticle();

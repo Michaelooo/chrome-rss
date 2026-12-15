@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
@@ -52,9 +53,9 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
 
   if (!current || activeIndex === null) return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 backdrop-blur-sm overscroll-contain"
       onClick={e => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -122,8 +123,8 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
       {/* Image stage */}
       <div
         className={cn(
-          'flex max-h-[84vh] max-w-[90vw] items-center justify-center overflow-auto p-2',
-          zoomed && 'cursor-zoom-out'
+          'flex max-h-[84vh] max-w-[90vw] overflow-auto overscroll-contain p-2',
+          zoomed ? 'items-start justify-start cursor-zoom-out' : 'items-center justify-center'
         )}
         onClick={e => {
           if (e.target === e.currentTarget) onClose();
@@ -134,9 +135,9 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
           alt={current.alt || t('articleReader.imagePreviewAlt')}
           onClick={() => setZoomed(z => !z)}
           className={cn(
-            'rounded-lg object-contain shadow-2xl transition-transform duration-200',
+            'rounded-lg object-contain shadow-2xl transition-all duration-200',
             zoomed
-              ? 'max-h-none max-w-none scale-150 cursor-zoom-out'
+              ? 'max-h-none max-w-none w-auto min-w-[min(140vw,1200px)] cursor-zoom-out'
               : 'max-h-[80vh] max-w-[86vw] cursor-zoom-in'
           )}
         />
@@ -147,6 +148,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
           {current.alt}
         </p>
       )}
-    </div>
+    </div>,
+    document.body
   );
 };

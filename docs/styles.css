@@ -203,6 +203,13 @@ code { font-family: var(--mono); }
 
 /* ---------- Section / Cards ---------- */
 .section { max-width: var(--maxw); margin: 0 auto; padding: 72px 28px; }
+.section--tight { padding-top: 0; padding-bottom: 36px; }
+.banner-preview {
+  border-radius: 20px; overflow: hidden;
+  border: 1px solid var(--border); box-shadow: var(--shadow);
+  background: var(--surface);
+}
+.banner-preview img { width: 100%; height: auto; display: block; }
 .section__head { text-align: center; max-width: 38em; margin: 0 auto 48px; }
 .section__head h2 { font-size: clamp(26px, 3.4vw, 38px); margin-bottom: 14px; }
 .section__head p { font-size: 16.5px; color: var(--muted); }
@@ -330,6 +337,8 @@ code { font-family: var(--mono); }
 .footer__tech { font-size: 13px; color: var(--muted); }
 .footer__gh { font-size: 14px; color: var(--accent); }
 .footer__copy { max-width: var(--maxw); margin: 16px auto 0; font-size: 12.5px; color: var(--muted); text-align: center; }
+.footer__link { color: var(--text-soft); text-decoration: underline; text-underline-offset: 3px; transition: color .2s; }
+.footer__link:hover { color: var(--accent); }
 
 /* ---------- Reveal ---------- */
 .reveal { opacity: 0; transform: translateY(22px); transition: opacity .65s ease, transform .65s ease; }

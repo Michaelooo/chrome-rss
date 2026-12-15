@@ -39,41 +39,55 @@ summary 总长度应在 200-500 字之间。只返回纯 JSON，不允许添加 
 
 
 interface DigestInput {
+  index?: number;
   title: string;
   summary: string;
   feedTitle: string;
   feedId: string;
   articleId: string;
   link: string;
+  pubDate?: number;
 }
 
 export function buildDigestPrompt(articles: DigestInput[]): ChatMessage[] {
-  const articlesText = articles
-    .map(
-      (a, i) =>
-        `${i + 1}. ${a.title}\n   摘要: ${a.summary}\n   来源: ${a.feedTitle}`
+  const hasIds = articles.some(article => Boolean(article.articleId));
+  const userContent = hasIds
+    ? JSON.stringify(
+        articles.map((article, idx) => ({
+          index: article.index ?? idx + 1,
+          articleId: article.articleId,
+          title: article.title,
+          summary: article.summary,
+          feedTitle: article.feedTitle,
+        }))
       )
-    .join('\n');
+    : articles
+        .map(
+          (a, i) =>
+            `${i + 1}. ${a.title}\n   摘要: ${a.summary}\n   来源: ${a.feedTitle}`
+        )
+        .join('\n');
 
   return [
     {
       role: 'system',
-      content: `你是一个信息筛选助手。以下是过去 24 小时内的 RSS 文章摘要。请从中筛选出 5-10 条最重要的信息，按重要度排序。
+      content: `你是一位克制、专业的中文科技与资讯主编。以下是过去 24 小时内的 RSS 文章列表（每条均带有唯一 articleId 和 index）。请从中筛选出 6-12 条（若总数不足则尽量精选）最具信息增量的内容，按重要性排序，合并同质新闻。
 
-对每条信息生成：
-- title: 核心要点标题（不要重复原文标题）
-- summary: 1-2 句话的要点描述
-- feedTitle: 原始来源
-- feedId: 来源 ID
-- articleId: 原文 ID
-- link: 原文链接
-- importance: "high" | "medium" | "low"（high=重要, medium=推荐, low=一般）
+每条信息包含：
+- articleId: 必须逐字复制输入中的 articleId
+- index: 对应输入序号
+- title: 凝练准确的中文编辑标题（不要重复原文标题）
+- summary: 2-3 句话的核心要点描述，提炼关键事实、数据或观点
+- reason: 1 句话说明为什么值得关注或对读者有何影响
+- tags: 1-3 个关键词标签
+- importance: "high" | "medium" | "low"（high=重要必读, medium=推荐关注, low=一般了解）
 
-以纯 JSON 数组格式返回，不允许添加 markdown 代码围栏或其他文字：`,
+请严格返回纯 JSON 对象（不允许添加 markdown 代码围栏或其他文字），无论原文是什么语言，全部使用自然准确的简体中文：
+{"overview":"2-3 句话概括今日整体趋势与核心脉络","themes":["主题1","主题2","主题3"],"items":[]}`,
     },
     {
       role: 'user',
-      content: articlesText,
+      content: userContent,
     },
   ];
 }

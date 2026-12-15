@@ -7,10 +7,11 @@ import type { AIProviderSettings, Settings } from '@/types';
 import type { AIBenchmarkCaseResponse, AIBenchmarkCaseResult, AIBenchmarkTask } from '@/types/messages';
 import { median, SUMMARY_BENCHMARK_SAMPLES, TRANSLATION_BENCHMARK_SAMPLES } from '@/lib/ai/benchmark';
 import { swapPrimaryWithFallback } from '@/lib/ai/providers';
-import { ArrowDown, ArrowUp, BookOpen, Languages, Plus, Rss, Settings as SettingsIcon, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, ExternalLink, Languages, Plus, Rss, Settings as SettingsIcon, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import i18n, { setStoredLanguage, type AppLanguage } from '@/lib/i18n';
+import { GITHUB_REPO_URL } from '@/lib/utils';
 import '@/index.css';
 
 type SettingsSection = 'general' | 'feeds-storage' | 'reading' | 'translation' | 'ai-services';
@@ -244,9 +245,24 @@ const Options: React.FC = () => {
   return (
     <div className="min-h-screen bg-surface-rail px-4 py-6 text-ink-primary sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl">
-        <h1 className="mb-6 font-editorial-serif text-3xl font-bold text-ink-primary">
-          {t('settings.title')}
-        </h1>
+        <div className="mb-6 flex items-center justify-between gap-4">
+          <h1 className="font-editorial-serif text-3xl font-bold text-ink-primary">
+            {t('settings.title')}
+          </h1>
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t('toolbar.githubRepo')}
+            className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-editorial-accent/50 hover:text-ink-primary"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.73.5.5 5.73.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.08 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.79 0c2.2-1.49 3.18-1.18 3.18-1.18.63 1.6.23 2.78.11 3.08.75.81 1.2 1.84 1.2 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5z" />
+            </svg>
+            <span>GitHub</span>
+            <ExternalLink className="h-3 w-3 opacity-70" />
+          </a>
+        </div>
 
         <div className="mb-4 flex gap-2 overflow-x-auto pb-2 lg:hidden">
           {SETTINGS_SECTIONS.map(section => {
@@ -1051,6 +1067,19 @@ const Options: React.FC = () => {
                     type="checkbox"
                     checked={settings.aiAutoSummarize}
                     onChange={(e) => setSettings({ ...settings, aiAutoSummarize: e.target.checked })}
+                    className="w-4 h-4"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="text-sm font-medium text-gray-700 dark:text-gray-300">每天自动生成今日简报</label>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">每天自动提炼过去 24 小时精选资讯，并在侧边栏「今日简报」提示未读角标</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.aiAutoDigest ?? true}
+                    onChange={(e) => setSettings({ ...settings, aiAutoDigest: e.target.checked })}
                     className="w-4 h-4"
                   />
                 </div>
