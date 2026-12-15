@@ -25,9 +25,30 @@ import {
 } from '@/lib/ai/validation';
 import { buildBenchmarkMessages, evaluateBenchmarkContent, getBenchmarkSample } from '@/lib/ai/benchmark';
 import type { ImageRefererRuleRequest } from '@/lib/chrome/image-referer';
+import { applyActionClickBehavior } from '../lib/chrome/action';
+import { openReaderPage } from '../lib/chrome/reader-tab';
 
 chrome.runtime.onInstalled.addListener(setupUpdateAlarm);
 chrome.runtime.onStartup.addListener(setupUpdateAlarm);
+
+async function syncActionClickBehavior(): Promise<void> {
+  const settings = await getSettings();
+  await applyActionClickBehavior(settings.actionClickBehavior);
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  syncActionClickBehavior().catch(console.error);
+});
+chrome.runtime.onStartup.addListener(() => {
+  syncActionClickBehavior().catch(console.error);
+});
+
+// Only fires when no popup is set (behavior === 'reader')
+chrome.action.onClicked.addListener(() => {
+  openReaderPage().catch(console.error);
+});
+
+syncActionClickBehavior().catch(console.error);
 
 async function setupUpdateAlarm() {
   // Creating a named Chrome alarm replaces the previous one.

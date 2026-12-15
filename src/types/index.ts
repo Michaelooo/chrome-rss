@@ -271,6 +271,7 @@ export interface Settings {
   theme: 'light' | 'dark' | 'auto' | 'sepia';
   defaultUpdateInterval: number;
   enableNotifications: boolean;
+  actionClickBehavior: 'popup' | 'reader';
   maxArticlesPerFeed: number;
   articleRetentionDays: number;
   openLinksInNewTab: boolean;
