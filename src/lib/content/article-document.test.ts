@@ -104,4 +104,30 @@ describe('buildArticleDocument', () => {
     // id preserved for internal #anchor links
     expect(parsed.querySelector('#footnote-1')?.textContent).toBe('Footnote text');
   });
+
+  it('strips legacy QbitAI escaped wx_img share thumbnail and zero-sized hidden share containers', async () => {
+    const doc = await buildArticleDocument(
+      article({
+        title: '国产AI用代码重建了整个卢浮宫',
+        fullContent: `
+          <div id="readability-page-1" class="page">
+            <p>&lt; img id="wx_img" src="https://www.qbitai.com/wp-content/uploads/imgs/qbitai-logo-1.png" width="400" height="400"&gt;</p>
+            <div class="wx_img" style="width: 0; height: 0; overflow: hidden; font-size: 0; line-height: 0px;">
+              <img src="https://www.qbitai.com/wp-content/uploads/imgs/wechat-share.png" width="400" height="400" />
+            </div>
+            <p>正文第一段内容。</p>
+            <p><img src="https://i.qbitai.com/wp-content/uploads/2026/12/demo.webp" alt="演示图" /></p>
+          </div>
+        `,
+      })
+    );
+
+    expect(doc).not.toBeNull();
+    const parsed = new DOMParser().parseFromString(doc!.canonicalHtml, 'text/html');
+    const imgs = Array.from(parsed.querySelectorAll('img')).map(img => img.getAttribute('src'));
+    expect(imgs).toEqual(['https://i.qbitai.com/wp-content/uploads/2026/12/demo.webp']);
+    expect(parsed.body.textContent).not.toContain('wx_img');
+    expect(parsed.body.textContent).toContain('正文第一段内容。');
+    expect(Array.from(parsed.querySelectorAll('p')).some(p => p.textContent?.trim() === '' && !p.querySelector('img'))).toBe(false);
+  });
 });
