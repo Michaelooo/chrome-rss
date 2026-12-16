@@ -245,6 +245,40 @@ describe('HelloGitHub periodical full-content extraction', () => {
     expect(extracted).toContain('Fallback Article');
     expect(extracted).not.toContain('data-hg-volume');
   });
+
+  it('strips zero-sized hidden WeChat share containers (e.g. QbitAI wx_img) before Readability extraction', async () => {
+    const qbitaiFixture = `<!doctype html>
+      <html>
+        <body>
+          <div class="main">
+            <div class="content">
+              <div class="wx_img" style="width: 0; height: 0; overflow: hidden; font-size: 0; line-height: 0px;">
+                < img id="wx_img" src="https://www.qbitai.com/wp-content/uploads/imgs/qbitai-logo-1.png" width="400" height="400">
+              </div>
+              <div class="article">
+                <h1>国产AI用代码重建了整个卢浮宫</h1>
+                <p>正文第一段，包含足够长的文字以确保 Readability 正常提取文章主体内容并保留正文图片。</p>
+                <p><img src="https://i.qbitai.com/wp-content/uploads/2026/12/real-content.webp" alt="Real" /></p>
+                <p>正文第二段，继续补充更多技术细节，说明模型生成效果和渲染流程。</p>
+              </div>
+            </div>
+          </div>
+        </body>
+      </html>`;
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(qbitaiFixture, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    const extracted = await fetchFullContent('https://www.qbitai.com/2026/12/517454.html');
+    expect(extracted).not.toContain('qbitai-logo-1.png');
+    expect(extracted).not.toContain('wx_img');
+    expect(extracted).toContain('https://i.qbitai.com/wp-content/uploads/2026/12/real-content.webp');
+    expect(extracted).toContain('正文第一段');
+  });
 });
 
 describe('Built-in OPML subscription presets', () => {

@@ -33,7 +33,7 @@ const STRIP_TAGS = /<[^>]+>/g;
 const HTML_ENTITY_REGEX = /&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g;
 const WHITESPACE_REGEX = /\s+/g;
 const IMG_TAG_REGEX = /<img\b[^>]*>/gi;
-const ATTR_REGEX = /\b(data-src|data-original|data-lazy-src|src|width|height)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+const ATTR_REGEX = /\b(data-src|data-original|data-lazy-src|src|width|height|id|class)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 const PLACEHOLDER_IMG_REGEX = /(?:spacer|transparent|blank|placeholder|pixel|1x1|tracking|beacon)(?:[-_./?]|$)/i;
 const SAFE_IMG_PROTOCOL_REGEX = /^(?:https?:|\/|\.\/|\.\.\/)/i;
 
@@ -108,6 +108,14 @@ export function extractFirstImageUrl(html: string, baseUrl?: string): string | u
     const width = Number(attrs.width);
     const height = Number(attrs.height);
     if ((Number.isFinite(width) && width > 0 && width <= 4) || (Number.isFinite(height) && height > 0 && height <= 4)) {
+      continue;
+    }
+
+    const shareMediaPattern = /^(?:wx|wechat)[_-]?(?:img|image|logo|share|thumb|pic)$/i;
+    const isHiddenShareImg =
+      (attrs.id && shareMediaPattern.test(attrs.id)) ||
+      (attrs.class && attrs.class.split(/\s+/).some(cls => shareMediaPattern.test(cls)));
+    if (isHiddenShareImg) {
       continue;
     }
 

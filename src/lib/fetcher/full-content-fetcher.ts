@@ -1,5 +1,5 @@
 import { Readability } from '@mozilla/readability';
-import { recoverLazyMedia, resolveArticleUrls } from '@/lib/content/media';
+import { recoverLazyMedia, resolveArticleUrls, stripVisuallyHiddenElements } from '@/lib/content/media';
 
 /**
  * Detects the character encoding from an ArrayBuffer by inspecting HTTP Content-Type
@@ -229,6 +229,8 @@ export async function fetchFullContent(url: string): Promise<string> {
     resolveArticleUrls(wrapper, resolvedBase);
     return wrapper.innerHTML;
   }
+
+  stripVisuallyHiddenElements(doc);
 
   const reader = new Readability(doc, { keepClasses: false });
   const article = reader.parse();

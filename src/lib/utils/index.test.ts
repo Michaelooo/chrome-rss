@@ -46,6 +46,17 @@ describe('zero-DOM HTML utilities', () => {
     expect(extractFirstImageUrl('<p>No images here</p>')).toBeUndefined();
     expect(extractFirstImageUrl('<img src="javascript:void(0)">')).toBeUndefined();
   });
+
+  it('skips hidden WeChat share logo images (e.g. wx_img) when extracting thumbnails', () => {
+    const html = `
+      <p><img id="wx_img" src="https://www.qbitai.com/wp-content/uploads/imgs/qbitai-logo-1.png" width="400" height="400"></p>
+      <p><img class="wechat-share" src="https://example.com/share-logo.png"></p>
+      <p><img src="https://i.qbitai.com/wp-content/uploads/2026/12/cover.webp"></p>
+    `;
+    expect(extractFirstImageUrl(html, 'https://www.qbitai.com/2026/12/517454.html')).toBe(
+      'https://i.qbitai.com/wp-content/uploads/2026/12/cover.webp'
+    );
+  });
 });
 
 describe('date, reading time, and LRU utilities', () => {
