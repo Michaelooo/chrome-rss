@@ -36,6 +36,11 @@ import {
   getSettings,
 } from '@/lib/storage/db';
 import { feedFetcher } from '@/lib/fetcher/feed-fetcher';
+import {
+  discoverFeedsForUrl,
+  normalizeFeedUrlForCompare,
+  type DiscoveredFeed,
+} from '@/lib/fetcher/feed-discovery';
 import { generateDigest } from '@/lib/ai';
 import { matchDigestItemToArticle } from '@/lib/ai/digest-match';
 import { subscribeRefreshProgress, type RefreshProgressEvent } from '@/lib/events/broadcast';
@@ -103,6 +108,7 @@ export const PopupApp: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings | undefined>();
   const [feedMeta, setFeedMeta] = useState<Record<string, { title: string; favicon?: string }>>({});
   const [feedTitleById, setFeedTitleById] = useState<Map<string, string>>(new Map());
+  const [subscribedFeedUrls, setSubscribedFeedUrls] = useState<Set<string>>(new Set());
   const [translatedTitles, setTranslatedTitles] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -113,8 +119,17 @@ export const PopupApp: React.FC = () => {
   const [quickAddUrl, setQuickAddUrl] = useState('');
   const [subscribing, setSubscribing] = useState(false);
   const [subscribeError, setSubscribeError] = useState('');
+  const [activeTabUrl, setActiveTabUrl] = useState<string | null>(null);
+  const [discoveredFeeds, setDiscoveredFeeds] = useState<DiscoveredFeed[]>([]);
+  const [discoverStatus, setDiscoverStatus] = useState<'idle' | 'loading' | 'done' | 'unsupported' | 'error'>('idle');
+  const [discoveryTrigger, setDiscoveryTrigger] = useState<'auto' | 'manual'>('auto');
+  const [justSubscribedUrls, setJustSubscribedUrls] = useState<Set<string>>(new Set());
+  const [discoveryDismissed, setDiscoveryDismissed] = useState(false);
+  const [subscribingUrl, setSubscribingUrl] = useState<string | null>(null);
   const [generatingDigest, setGeneratingDigest] = useState(false);
   const [statusBanner, setStatusBanner] = useState<StatusBannerState | null>(null);
+
+  const discoverAbortRef = useRef<AbortController | null>(null);
 
   const tabRefs = useRef<Record<PopupTab, HTMLButtonElement | null>>({
     unread: null,
@@ -171,16 +186,19 @@ export const PopupApp: React.FC = () => {
 
       const meta: Record<string, { title: string; favicon?: string }> = {};
       const titleMap = new Map<string, string>();
+      const urlSet = new Set<string>();
       let failed = 0;
       for (const feed of feeds) {
         const title = feed.title || feed.url;
         meta[feed.id] = { title, favicon: feed.favicon };
         titleMap.set(feed.id, title);
+        urlSet.add(normalizeFeedUrlForCompare(feed.url));
         if (feed.lastFetchStatus === 'error') failed += 1;
       }
 
       setFeedMeta(meta);
       setFeedTitleById(titleMap);
+      setSubscribedFeedUrls(urlSet);
       setFeedCount(feeds.length);
       setFailedFeedCount(failed);
       setUnreadCount(feeds.reduce((sum, feed) => sum + (feed.unreadCount || 0), 0));
@@ -234,10 +252,63 @@ export const PopupApp: React.FC = () => {
     chrome.runtime?.openOptionsPage?.();
   };
 
+  const runPageDiscovery = useCallback(async (manual = false) => {
+    setDiscoveryTrigger(manual ? 'manual' : 'auto');
+    if (manual) {
+      setDiscoveryDismissed(false);
+    }
+
+    discoverAbortRef.current?.abort();
+    const controller = new AbortController();
+    discoverAbortRef.current = controller;
+
+    if (!chrome.tabs?.query) {
+      setActiveTabUrl(null);
+      setDiscoveredFeeds([]);
+      setDiscoverStatus('unsupported');
+      return;
+    }
+
+    setDiscoverStatus('loading');
+    try {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      const url = tabs?.[0]?.url;
+      if (controller.signal.aborted) return;
+
+      if (!url || !/^https?:\/\//i.test(url)) {
+        setActiveTabUrl(null);
+        setDiscoveredFeeds([]);
+        setDiscoverStatus('unsupported');
+        return;
+      }
+
+      setActiveTabUrl(url);
+      const found = await discoverFeedsForUrl(url, controller.signal);
+      if (controller.signal.aborted) return;
+      setDiscoveredFeeds(found);
+      setDiscoverStatus('done');
+    } catch {
+      if (controller.signal.aborted) return;
+      setDiscoveredFeeds([]);
+      setDiscoverStatus('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    void runPageDiscovery(false);
+    return () => {
+      discoverAbortRef.current?.abort();
+    };
+  }, [runPageDiscovery]);
+
   const handleQuickSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = quickAddUrl.trim();
     if (!trimmed || subscribing) return;
+    if (subscribedFeedUrls.has(normalizeFeedUrlForCompare(trimmed))) {
+      setSubscribeError(t('popup.alreadySubscribed'));
+      return;
+    }
     setSubscribeError('');
     setSubscribing(true);
     try {
@@ -249,11 +320,43 @@ export const PopupApp: React.FC = () => {
         message: t('popup.subscribeSuccess', { title: subscribedFeed?.title || trimmed }),
       });
       await updateUnreadBadge();
+      Promise.resolve(chrome.runtime?.sendMessage?.({ type: 'FEEDS_UPDATED' })).catch(() => {});
       await loadData();
     } catch (error) {
       setSubscribeError(error instanceof Error ? error.message : 'Failed to add feed');
     } finally {
       setSubscribing(false);
+    }
+  };
+
+  const handleSubscribeDiscovered = async (feed: DiscoveredFeed) => {
+    const key = normalizeFeedUrlForCompare(feed.url);
+    if (subscribingUrl || subscribedFeedUrls.has(key)) return;
+    setSubscribingUrl(feed.url);
+    try {
+      const feedId = await feedFetcher.subscribe(feed.url, undefined, {
+        title: feed.title,
+        htmlUrl: activeTabUrl || undefined,
+      });
+      const subscribedFeed = await db.feeds.get(feedId);
+      setJustSubscribedUrls(prev => {
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
+      setStatusBanner({
+        message: t('popup.subscribeSuccess', { title: subscribedFeed?.title || feed.title }),
+      });
+      await updateUnreadBadge();
+      Promise.resolve(chrome.runtime?.sendMessage?.({ type: 'FEEDS_UPDATED' })).catch(() => {});
+      await loadData();
+    } catch (error) {
+      setStatusBanner({
+        message: error instanceof Error ? error.message : 'Failed to add feed',
+        variant: 'error',
+      });
+    } finally {
+      setSubscribingUrl(null);
     }
   };
 
@@ -399,6 +502,15 @@ export const PopupApp: React.FC = () => {
       tabRefs.current[nextTab]?.focus();
     }
   };
+
+  const visibleDiscoveredFeeds = useMemo(() => {
+    if (discoveryTrigger === 'manual') return discoveredFeeds;
+    if (loading) return [];
+    return discoveredFeeds.filter(feed => {
+      const key = normalizeFeedUrlForCompare(feed.url);
+      return !subscribedFeedUrls.has(key) || justSubscribedUrls.has(key);
+    });
+  }, [discoveryTrigger, discoveredFeeds, loading, subscribedFeedUrls, justSubscribedUrls]);
 
   const digestUnread = isDigestUnread(digest);
   const digestHighCount = digest?.items.filter(item => item.importance === 'high').length || 0;
@@ -679,12 +791,108 @@ export const PopupApp: React.FC = () => {
                 {subscribing ? t('popup.subscribing') : t('popup.subscribe')}
               </Button>
             </div>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+              <button
+                type="button"
+                disabled={discoverStatus === 'loading'}
+                onClick={() => void runPageDiscovery(true)}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-editorial-accent hover:bg-editorial-accent-soft disabled:opacity-60"
+              >
+                <Search className="h-3 w-3" />
+                <span>
+                  {discoverStatus === 'loading' ? t('popup.discovering') : t('popup.discoverFeeds')}
+                </span>
+              </button>
+              {discoverStatus === 'done' && discoveredFeeds.length === 0 && (
+                <span className="truncate">{t('popup.noFeedsFound')}</span>
+              )}
+              {discoverStatus === 'unsupported' && (
+                <span className="truncate">{t('popup.discoverUnavailable')}</span>
+              )}
+              {discoverStatus === 'error' && (
+                <span className="truncate text-red-600 dark:text-red-400">{t('popup.noFeedsFound')}</span>
+              )}
+            </div>
             {subscribeError && (
               <p className="text-[11px] text-red-600 dark:text-red-400">{subscribeError}</p>
             )}
           </form>
         )}
       </header>
+
+      {/* Discovered feeds on the active tab */}
+      {visibleDiscoveredFeeds.length > 0 && !discoveryDismissed && (
+        <section
+          aria-label={t('popup.discoveredCount', { count: visibleDiscoveredFeeds.length })}
+          className="border-b border-hairline bg-editorial-accent-soft/45 px-3 py-2 space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-editorial-accent min-w-0">
+              <Rss className="h-3 w-3 flex-shrink-0" />
+              <span className="truncate">
+                {t('popup.discoveredCount', { count: visibleDiscoveredFeeds.length })}
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label={t('common.close')}
+              onClick={() => setDiscoveryDismissed(true)}
+              className="rounded p-0.5 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary flex-shrink-0"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+          <ul className="max-h-32 overflow-y-auto space-y-1 editorial-scroll">
+            {visibleDiscoveredFeeds.map(feed => {
+              const isSubscribed = subscribedFeedUrls.has(normalizeFeedUrlForCompare(feed.url));
+              const isAdding = subscribingUrl === feed.url;
+              return (
+                <li
+                  key={feed.url}
+                  className="flex items-center justify-between gap-2 rounded-md border border-hairline bg-surface-elevated/90 px-2 py-1.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="truncate text-[12px] font-medium text-ink-primary">
+                        {feed.title}
+                      </span>
+                      <span className="flex-shrink-0 rounded bg-surface-rail px-1 py-0.2 text-[9px] font-semibold uppercase text-ink-muted">
+                        {feed.type}
+                      </span>
+                    </div>
+                    <p className="truncate text-[10px] text-ink-muted">{feed.url}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSubscribed || isAdding || subscribingUrl !== null}
+                    onClick={() => void handleSubscribeDiscovered(feed)}
+                    className={cn(
+                      'inline-flex h-6 flex-shrink-0 items-center gap-1 rounded px-2 text-[11px] font-medium transition-colors',
+                      isSubscribed
+                        ? 'bg-surface-rail text-ink-muted cursor-default'
+                        : 'bg-editorial-accent text-editorial-accent-ink hover:opacity-90 disabled:opacity-60'
+                    )}
+                  >
+                    {isSubscribed ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        <span>{t('popup.subscribed')}</span>
+                      </>
+                    ) : isAdding ? (
+                      <span>{t('popup.subscribing')}</span>
+                    ) : (
+                      <>
+                        <Plus className="h-3 w-3" />
+                        <span>{t('popup.subscribe')}</span>
+                      </>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* Polite live-region status & undo banner */}
       {statusBanner && (

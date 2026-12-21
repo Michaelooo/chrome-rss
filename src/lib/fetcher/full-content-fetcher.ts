@@ -1,5 +1,6 @@
 import { Readability } from '@mozilla/readability';
-import { recoverLazyMedia, resolveArticleUrls } from '@/lib/content/media';
+import { recoverLazyMedia, resolveArticleUrls, stripVisuallyHiddenElements } from '@/lib/content/media';
+import { stripHtml } from '@/lib/utils';
 
 /**
  * Detects the character encoding from an ArrayBuffer by inspecting HTTP Content-Type
@@ -31,9 +32,145 @@ function detectEncoding(buffer: ArrayBuffer, contentType: string): string {
  */
 const FULL_CONTENT_TIMEOUT_MS = 20_000;
 const HELLOGITHUB_PERIODICAL_PATTERN = /^https?:\/\/(?:www\.)?hellogithub\.com\/periodical\/volume\/\d+(?:[/?#]|$)/i;
+const AUTO_FULL_CONTENT_BLOCKED_HOSTS = [
+  'weixin.sogou.com',
+  'plink.anyfeeder.com',
+  'wechat2rss.bestblogs.dev',
+];
+
+const GITHUB_RELEASE_TAG_PATH_PATTERN = /^\/[^/]+\/[^/]+\/releases\/tag\/[^/]+(?:\/|$)/i;
 
 export function isHelloGitHubPeriodicalUrl(url: string): boolean {
   return HELLOGITHUB_PERIODICAL_PATTERN.test(url.trim());
+}
+
+function isGitHubReleaseTagUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return (
+      parsed.hostname.toLowerCase() === 'github.com' &&
+      GITHUB_RELEASE_TAG_PATH_PATTERN.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isAutoFullContentBlockedUrl(url?: string): boolean {
+  if (!url) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return true;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'github.com' &&
+    GITHUB_RELEASE_TAG_PATH_PATTERN.test(parsed.pathname)
+  ) {
+    return true;
+  }
+  return AUTO_FULL_CONTENT_BLOCKED_HOSTS.some(
+    domain => host === domain || host.endsWith(`.${domain}`)
+  );
+}
+
+function stripNonArticleNoise(doc: Document): void {
+  doc
+    .querySelectorAll('dialog, details-dialog, template, [hidden], [role="dialog"], [role="alertdialog"]')
+    .forEach(el => el.remove());
+
+  doc.querySelectorAll('[aria-hidden="true"]').forEach(el => {
+    if (!el.querySelector('article, main')) {
+      el.remove();
+    }
+  });
+}
+
+function tryExtractGitHubRelease(doc: Document, url: string): string | null {
+  if (!isGitHubReleaseTagUrl(url)) return null;
+  const selectors = [
+    '[data-test-selector="body-content"] .markdown-body',
+    '.release-body .markdown-body',
+    'main .markdown-body',
+  ];
+  for (const selector of selectors) {
+    const el = doc.querySelector<HTMLElement>(selector);
+    if (el && (el.textContent || '').trim().length > 0) {
+      return el.innerHTML;
+    }
+  }
+  return null;
+}
+
+function normalizeForOverlap(text: string): string {
+  return text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+}
+
+function extractOverlapTokens(text: string, maxTokens = 80): string[] {
+  const seen = new Set<string>();
+  const latinMatches = text.toLowerCase().match(/[a-z0-9]{4,}/g) || [];
+  for (const token of latinMatches) {
+    seen.add(token);
+    if (seen.size >= maxTokens) return Array.from(seen);
+  }
+  const cjkRuns = text.match(/[\u3400-\u9fff]{2,}/g) || [];
+  for (const run of cjkRuns) {
+    for (let i = 0; i < run.length - 1; i += 1) {
+      seen.add(run.slice(i, i + 2));
+      if (seen.size >= maxTokens) return Array.from(seen);
+    }
+  }
+  return Array.from(seen);
+}
+
+export function shouldAcceptAutoFullContent(
+  existingHtml: string | undefined,
+  fetchedHtml: string
+): boolean {
+  const existingText = stripHtml(existingHtml || '').trim();
+  const fetchedText = stripHtml(fetchedHtml || '').trim();
+
+  if (!fetchedText) return false;
+  if (existingText.length < 80) {
+    return fetchedText.length >= Math.min(40, existingText.length);
+  }
+
+  // Guard 1: reject dramatic truncation when RSS already has substantial content
+  if (existingText.length >= 200 && fetchedText.length < existingText.length * 0.5) {
+    return false;
+  }
+
+  // Guard 2: require meaningful text overlap with existing RSS text to reject nav/dialog/login-wall noise
+  const existingNorm = normalizeForOverlap(existingText);
+  const fetchedNorm = normalizeForOverlap(fetchedText);
+  if (existingNorm.length >= 40) {
+    const shingleLen = 8;
+    let shingleHits = 0;
+    if (existingNorm.length >= shingleLen) {
+      const maxShingles = 12;
+      const maxStart = existingNorm.length - shingleLen;
+      const step = Math.max(1, Math.floor(maxStart / Math.max(1, maxShingles - 1)));
+      for (let i = 0; i <= maxStart; i += step) {
+        if (fetchedNorm.includes(existingNorm.slice(i, i + shingleLen))) {
+          shingleHits += 1;
+        }
+      }
+    }
+
+    const tokens = extractOverlapTokens(existingText, 80);
+    const fetchedLower = fetchedText.toLowerCase();
+    const tokenHits = tokens.filter(token => fetchedLower.includes(token)).length;
+    const tokenOverlap = tokens.length > 0 ? tokenHits / tokens.length : 0;
+
+    if (shingleHits === 0 && tokenOverlap < 0.15) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function escapeHtml(value: string): string {
@@ -175,13 +312,18 @@ function tryExtractHelloGitHubPeriodical(doc: Document, url: string): string | n
   return `<div class="hg-periodical" data-hg-volume="${volumeAttr}">${sections.join('')}</div>`;
 }
 
-export async function fetchFullContent(url: string): Promise<string> {
+export async function fetchFullContent(
+  url: string,
+  options?: { credentials?: RequestCredentials }
+): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FULL_CONTENT_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(url, {
       headers: { Accept: 'text/html,application/xhtml+xml' },
+      credentials: options?.credentials ?? 'omit',
+      referrerPolicy: 'no-referrer',
       signal: controller.signal,
     });
   } catch (error) {
@@ -226,6 +368,17 @@ export async function fetchFullContent(url: string): Promise<string> {
   if (structuredHtml) {
     const wrapper = document.createElement('div');
     wrapper.innerHTML = structuredHtml;
+    resolveArticleUrls(wrapper, resolvedBase);
+    return wrapper.innerHTML;
+  }
+
+  stripNonArticleNoise(doc);
+  stripVisuallyHiddenElements(doc);
+
+  const releaseHtml = tryExtractGitHubRelease(doc, resolvedBase);
+  if (releaseHtml) {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = releaseHtml;
     resolveArticleUrls(wrapper, resolvedBase);
     return wrapper.innerHTML;
   }

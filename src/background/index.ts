@@ -24,7 +24,7 @@ import {
   type DigestCandidate,
 } from '@/lib/ai/validation';
 import { buildBenchmarkMessages, evaluateBenchmarkContent, getBenchmarkSample } from '@/lib/ai/benchmark';
-import type { ImageRefererRuleRequest } from '@/lib/chrome/image-referer';
+import { shouldUseArticleUrlAsReferer, type ImageRefererRuleRequest } from '@/lib/chrome/image-referer';
 
 chrome.runtime.onInstalled.addListener(setupUpdateAlarm);
 chrome.runtime.onStartup.addListener(setupUpdateAlarm);
@@ -318,14 +318,33 @@ function isHttpUrl(value: string): boolean {
 }
 
 async function enableImageRefererRule(request: ImageRefererRuleRequest): Promise<void> {
-  const { imageUrl, articleUrl } = request.payload;
-  if (!isHttpUrl(imageUrl) || !isHttpUrl(articleUrl)) {
-    throw new Error('图片或文章地址无效');
+  const { imageUrl, articleUrl, mode = 'set' } = request.payload;
+  if (!isHttpUrl(imageUrl)) {
+    throw new Error('图片地址无效');
   }
 
   const image = new URL(imageUrl);
+  const ruleId = hashRuleKey(image.origin);
+
+  if (mode === 'clear') {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [ruleId],
+    });
+    return;
+  }
+
+  if (!articleUrl || !isHttpUrl(articleUrl)) {
+    throw new Error('文章地址无效');
+  }
+
+  if (!shouldUseArticleUrlAsReferer(imageUrl, articleUrl)) {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [ruleId],
+    });
+    return;
+  }
+
   const article = new URL(articleUrl);
-  const ruleId = hashRuleKey(`${image.origin}|${article.origin}`);
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [ruleId],
     addRules: [{

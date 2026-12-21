@@ -6,6 +6,7 @@ import {
   extractFirstImageUrl,
   formatDate,
   getLocalDateString,
+  normalizeImageUrl,
   stripHtml,
 } from './index';
 
@@ -45,6 +46,67 @@ describe('zero-DOM HTML utilities', () => {
   it('returns undefined when no valid image exists', () => {
     expect(extractFirstImageUrl('<p>No images here</p>')).toBeUndefined();
     expect(extractFirstImageUrl('<img src="javascript:void(0)">')).toBeUndefined();
+  });
+
+  it('skips hidden WeChat share logo images (e.g. wx_img) when extracting thumbnails', () => {
+    const html = `
+      <p><img id="wx_img" src="https://www.qbitai.com/wp-content/uploads/imgs/qbitai-logo-1.png" width="400" height="400"></p>
+      <p><img class="wechat-share" src="https://example.com/share-logo.png"></p>
+      <p><img src="https://i.qbitai.com/wp-content/uploads/2026/12/cover.webp"></p>
+    `;
+    expect(extractFirstImageUrl(html, 'https://www.qbitai.com/2026/12/517454.html')).toBe(
+      'https://i.qbitai.com/wp-content/uploads/2026/12/cover.webp'
+    );
+  });
+
+  it('normalizes jintiankansha proxy URLs and upgrades WeChat image hosts to HTTPS', () => {
+    expect(
+      normalizeImageUrl(
+        'http://img2.jintiankansha.me/get?src=http://mmbiz.qpic.cn/sz_mmbiz_png/abc/640?wx_fmt=png&from=appmsg'
+      )
+    ).toBe('https://mmbiz.qpic.cn/sz_mmbiz_png/abc/640?wx_fmt=png&from=appmsg');
+
+    expect(
+      normalizeImageUrl(
+        'https://img2.jintiankansha.me/get?src=http%3A%2F%2Fmmbiz.qpic.cn%2Fmmbiz_png%2Fxyz%2F640%3Fwx_fmt%3Dpng%26from%3Dappmsg'
+      )
+    ).toBe('https://mmbiz.qpic.cn/mmbiz_png/xyz/640?wx_fmt=png&from=appmsg');
+
+    expect(normalizeImageUrl('http://mmbiz.qpic.cn/sz_mmbiz_jpg/foo/640?wx_fmt=jpeg')).toBe(
+      'https://mmbiz.qpic.cn/sz_mmbiz_jpg/foo/640?wx_fmt=jpeg'
+    );
+
+    expect(normalizeImageUrl('https://example.com/image.png')).toBe('https://example.com/image.png');
+  });
+
+  it('unwraps wechat2rss img-proxy URLs for WeChat image hosts without touching other proxy targets', () => {
+    expect(
+      normalizeImageUrl(
+        'https://wechat2rss.bestblogs.dev/img-proxy/?k=f5a9bcb2&u=https%3A%2F%2Fmmbiz.qpic.cn%2Fsz_mmbiz_jpg%2Fabc%2F0%3Fwx_fmt%3Djpeg'
+      )
+    ).toBe('https://mmbiz.qpic.cn/sz_mmbiz_jpg/abc/0?wx_fmt=jpeg');
+
+    expect(
+      normalizeImageUrl(
+        'https://wechat2rss.bestblogs.dev/img-proxy/?k=1234&u=http%3A%2F%2Fmmbiz.qpic.cn%2Fmmbiz_png%2Fdef%2F640%3Fwx_fmt%3Dpng'
+      )
+    ).toBe('https://mmbiz.qpic.cn/mmbiz_png/def/640?wx_fmt=png');
+
+    expect(
+      normalizeImageUrl(
+        'https://other.example.com/img-proxy/?u=https%3A%2F%2Fcdn.example.com%2Fphoto.png'
+      )
+    ).toBe('https://other.example.com/img-proxy/?u=https%3A%2F%2Fcdn.example.com%2Fphoto.png');
+  });
+
+  it('unwraps jintiankansha proxy URLs and skips 1px tracking images in extractFirstImageUrl', () => {
+    const html = `
+      <img width="1px" height="1px" src="http://www.jintiankansha.me/rss_static/114115/ECybEB84xe" style="width: 1px; height: 1px;" />
+      <img src="http://img2.jintiankansha.me/get?src=http://mmbiz.qpic.cn/sz_mmbiz_png/cover/640?wx_fmt=png&amp;from=appmsg" />
+    `;
+    expect(extractFirstImageUrl(html, 'http://weixin.sogou.com/weixin?type=2&query=test')).toBe(
+      'https://mmbiz.qpic.cn/sz_mmbiz_png/cover/640?wx_fmt=png&from=appmsg'
+    );
   });
 });
 

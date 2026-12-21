@@ -2,6 +2,11 @@
 
 此文件为 Claude Code (claude.ai/code) 在此代码仓库中工作时提供指导。
 
+## 重要约定
+
+- 本项目为 Chrome 扩展，Chrome 直接加载 `dist/` 验证。
+- **每次修改源码或静态资源完成后（通过测试与类型检查后），必须运行 `pnpm build`** 重新生成 `dist/`，方便用户直接验证（此项目级规则覆盖全局“前端相关不运行 build”的默认规则）。
+
 ## 项目概览
 
 这是一个基于 Manifest V3 规范构建的 Chrome 浏览器扩展 RSS 阅读器，灵感来自 Feedbro。它是一个现代化的客户端应用程序，运行在 Chrome 浏览器环境中，使用 IndexedDB 进行本地存储。

@@ -15,6 +15,7 @@ import {
   BookOpen,
   RefreshCw,
   ArrowUp,
+  Undo2,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ScrollArea } from '@/components/ui/ScrollArea';
@@ -36,9 +37,20 @@ import {
   markArticleAsRead as persistReadStatus,
 } from '@/lib/storage/db';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
-import { enableImageReferer } from '@/lib/chrome/image-referer';
-import { fetchFullContent, isHelloGitHubPeriodicalUrl } from '@/lib/fetcher/full-content-fetcher';
-import { cn, estimateReadingMinutes, formatRelativeTime, isMostlyCjk } from '@/lib/utils';
+import {
+  clearImageReferer,
+  enableImageReferer,
+  isImageRefererOriginVerified,
+  markImageRefererOriginVerified,
+  shouldUseArticleUrlAsReferer,
+} from '@/lib/chrome/image-referer';
+import {
+  fetchFullContent,
+  isAutoFullContentBlockedUrl,
+  isHelloGitHubPeriodicalUrl,
+  shouldAcceptAutoFullContent,
+} from '@/lib/fetcher/full-content-fetcher';
+import { cn, estimateReadingMinutes, formatRelativeTime, isMostlyCjk, normalizeImageUrl } from '@/lib/utils';
 import { emitArticleUpdated, subscribeArticleUpdated } from '@/lib/events/articles';
 import { translateArticleWithGoogle } from '@/lib/translation';
 import {
@@ -269,6 +281,7 @@ export const ArticleReader: React.FC = () => {
   const loadSeqRef = useRef(0);
   const imageRefererRetriesRef = useRef<Set<string>>(new Set());
   const autoUpgradedFullContentRef = useRef<Set<string>>(new Set());
+  const autoFetchAttemptedRef = useRef<Set<string>>(new Set());
   const contentRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
@@ -498,7 +511,7 @@ export const ArticleReader: React.FC = () => {
   }, [article?.link, openLinksInNewTab]);
 
   const handleFetchFullContent = useCallback(
-    async (force = false) => {
+    async (force = false, mode: 'auto' | 'manual' = 'manual') => {
       if (!article?.link || isFetchingFullContent) return;
       if (article.fullContent && !force) return;
       const targetId = article.id;
@@ -507,6 +520,12 @@ export const ArticleReader: React.FC = () => {
       setFullContentError(null);
       try {
         const html = await fetchFullContent(article.link);
+        if (
+          mode === 'auto' &&
+          !shouldAcceptAutoFullContent(article.content || article.description, html)
+        ) {
+          return;
+        }
         await db.articles.update(targetId, { fullContent: html });
         invalidateArticleDocumentCache(targetId);
 
@@ -531,6 +550,25 @@ export const ArticleReader: React.FC = () => {
     [article, isFetchingFullContent, settings?.defaultTranslationView, t]
   );
 
+  const handleRestoreRssContent = useCallback(async () => {
+    if (!article || !article.fullContent) return;
+    const hasOriginal = Boolean(article.content?.trim() || article.description?.trim());
+    if (!hasOriginal) return;
+
+    const targetId = article.id;
+    autoFetchAttemptedRef.current.add(targetId);
+    await db.articles.update(targetId, { fullContent: undefined });
+    invalidateArticleDocumentCache(targetId);
+
+    const restored: Article = { ...article, fullContent: undefined };
+    const document = await getOrBuildArticleDocument(restored, true);
+    if (useAppStore.getState().uiState.selectedArticleId !== targetId) return;
+    setArticle(restored);
+    setArticleDocument(document);
+    setFullContentError(null);
+    emitArticleUpdated(targetId, { fullContent: undefined });
+  }, [article]);
+
   // Auto-fetch full content when configured on feed or globally, or upgrade legacy HelloGitHub extractions once
   useEffect(() => {
     if (!article) return;
@@ -542,13 +580,16 @@ export const ArticleReader: React.FC = () => {
       !autoUpgradedFullContentRef.current.has(article.id)
     ) {
       autoUpgradedFullContentRef.current.add(article.id);
-      void handleFetchFullContent(true);
+      void handleFetchFullContent(true, 'manual');
       return;
     }
     if (article.fullContent) return;
+    if (autoFetchAttemptedRef.current.has(article.id)) return;
+    if (isAutoFullContentBlockedUrl(article.link)) return;
     const feed = feeds.find(f => f.id === article.feedId);
     if (!feed?.fullContentFetch && !settings?.autoFetchFullContent) return;
-    void handleFetchFullContent();
+    autoFetchAttemptedRef.current.add(article.id);
+    void handleFetchFullContent(false, 'auto');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [article?.id, feeds, settings?.autoFetchFullContent]);
 
@@ -794,28 +835,64 @@ export const ArticleReader: React.FC = () => {
       setLightboxIndex(idx);
     };
 
-    const handleImageError = async (event: Event) => {
-      const target = event.currentTarget as HTMLImageElement;
-      const src = target.currentSrc || target.src;
+    const recoverFailedImage = async (target: HTMLImageElement) => {
+      const src = target.currentSrc || target.getAttribute('src') || target.src;
       if (!src) return;
 
-      if (article.link && !imageRefererRetriesRef.current.has(src)) {
+      if (target.dataset.refererRetry === '1') {
+        delete target.dataset.refererRetry;
+        if (!isImageRefererOriginVerified(src)) {
+          void clearImageReferer(src).catch(() => {});
+        }
+        setFailedImages(previous => ({ ...previous, [src]: target.alt || '' }));
+        target.classList.add('article-image-failed');
+        return;
+      }
+
+      if (!imageRefererRetriesRef.current.has(src)) {
         imageRefererRetriesRef.current.add(src);
-        try {
-          await enableImageReferer(src, article.link);
+        const normalized = normalizeImageUrl(src);
+        if (normalized !== src) {
+          target.referrerPolicy = 'no-referrer';
+          target.removeAttribute('srcset');
+          target.removeAttribute('src');
+          requestAnimationFrame(() => {
+            target.src = normalized;
+          });
+          return;
+        }
+
+        if (article.link && shouldUseArticleUrlAsReferer(src, article.link)) {
+          try {
+            await enableImageReferer(src, article.link);
+            target.dataset.refererRetry = '1';
+            target.removeAttribute('srcset');
+            target.removeAttribute('src');
+            requestAnimationFrame(() => {
+              target.src = src;
+            });
+            return;
+          } catch (error) {
+            console.error('Failed to enable image referer fallback:', error);
+          }
+        } else {
+          await clearImageReferer(src).catch(() => {});
+          target.referrerPolicy = 'no-referrer';
           target.removeAttribute('srcset');
           target.removeAttribute('src');
           requestAnimationFrame(() => {
             target.src = src;
           });
           return;
-        } catch (error) {
-          console.error('Failed to enable image referer fallback:', error);
         }
       }
 
       setFailedImages(previous => ({ ...previous, [src]: target.alt || '' }));
       target.classList.add('article-image-failed');
+    };
+
+    const handleImageError = (event: Event) => {
+      void recoverFailedImage(event.currentTarget as HTMLImageElement);
     };
 
     const imageClickHandlers = new Map<HTMLImageElement, (event: Event) => void>();
@@ -842,6 +919,9 @@ export const ArticleReader: React.FC = () => {
     let contentImageIndex = 0;
     images.forEach(image => {
       image.setAttribute('decoding', 'async');
+      if (!image.getAttribute('referrerpolicy')) {
+        image.setAttribute('referrerpolicy', 'no-referrer');
+      }
 
       if (isObviouslyInlineImage(image)) {
         image.classList.remove('article-image');
@@ -879,6 +959,20 @@ export const ArticleReader: React.FC = () => {
         }
       };
       const onLoad = () => {
+        const loadedSrc = image.currentSrc || image.getAttribute('src') || image.src;
+        if (image.dataset.refererRetry === '1' && loadedSrc) {
+          markImageRefererOriginVerified(loadedSrc);
+        }
+        delete image.dataset.refererRetry;
+        image.classList.remove('article-image-failed');
+        if (loadedSrc) {
+          setFailedImages(previous => {
+            if (!(loadedSrc in previous)) return previous;
+            const next = { ...previous };
+            delete next[loadedSrc];
+            return next;
+          });
+        }
         if (isSmallNaturalImage(image)) {
           downgradeToInlineImage(image);
         }
@@ -892,8 +986,12 @@ export const ArticleReader: React.FC = () => {
       image.addEventListener('load', onLoad);
       image.addEventListener('error', handleImageError);
 
-      if (image.complete && image.naturalWidth > 0 && isSmallNaturalImage(image)) {
-        downgradeToInlineImage(image);
+      if (image.complete) {
+        if (image.naturalWidth > 0 && isSmallNaturalImage(image)) {
+          downgradeToInlineImage(image);
+        } else if (image.naturalWidth === 0 && (image.currentSrc || image.getAttribute('src'))) {
+          void recoverFailedImage(image);
+        }
       }
     });
 
@@ -1191,31 +1289,44 @@ export const ArticleReader: React.FC = () => {
 
           {/* Full Content */}
           {article.link && (
-            <button
-              type="button"
-              onClick={() => void handleFetchFullContent(!!article.fullContent)}
-              disabled={isFetchingFullContent}
-              title={
-                article.fullContent
-                  ? t('articleReader.refetchFullContent')
-                  : `${t('articleReader.fetchFullContent')} (f)`
-              }
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:opacity-45',
-                article.fullContent
-                  ? 'bg-editorial-accent-soft text-editorial-accent'
-                  : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'
+            <div className="inline-flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => void handleFetchFullContent(!!article.fullContent, 'manual')}
+                disabled={isFetchingFullContent}
+                title={
+                  article.fullContent
+                    ? t('articleReader.refetchFullContent')
+                    : `${t('articleReader.fetchFullContent')} (f)`
+                }
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:opacity-45',
+                  article.fullContent
+                    ? 'bg-editorial-accent-soft text-editorial-accent'
+                    : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'
+                )}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">
+                  {isFetchingFullContent
+                    ? t('articleReader.fetchingFullContent')
+                    : article.fullContent
+                      ? t('articleReader.fullContentFetched')
+                      : t('articleReader.fetchFullContent')}
+                </span>
+              </button>
+              {article.fullContent && Boolean(article.content?.trim() || article.description?.trim()) && (
+                <button
+                  type="button"
+                  onClick={() => void handleRestoreRssContent()}
+                  title={t('articleReader.restoreRssContent')}
+                  aria-label={t('articleReader.restoreRssContent')}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                </button>
               )}
-            >
-              <FileText className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">
-                {isFetchingFullContent
-                  ? t('articleReader.fetchingFullContent')
-                  : article.fullContent
-                    ? t('articleReader.fullContentFetched')
-                    : t('articleReader.fetchFullContent')}
-              </span>
-            </button>
+            </div>
           )}
 
           {/* AI Summary Trigger */}
@@ -1510,7 +1621,13 @@ export const ArticleReader: React.FC = () => {
                           const image = contentRef.current?.querySelector<HTMLImageElement>(
                             `img[src="${CSS.escape(src)}"]`
                           );
-                          if (image) image.src = src;
+                          if (image) {
+                            image.classList.remove('article-image-failed');
+                            image.removeAttribute('src');
+                            requestAnimationFrame(() => {
+                              image.src = src;
+                            });
+                          }
                           setFailedImages(previous => {
                             const next = { ...previous };
                             delete next[src];

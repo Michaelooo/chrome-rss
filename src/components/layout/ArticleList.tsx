@@ -37,6 +37,13 @@ import {
   formatRelativeTime,
 } from '@/lib/utils';
 import { updateUnreadBadge } from '@/lib/chrome/badge';
+import {
+  clearImageReferer,
+  enableImageReferer,
+  isImageRefererOriginVerified,
+  markImageRefererOriginVerified,
+  shouldUseArticleUrlAsReferer,
+} from '@/lib/chrome/image-referer';
 import { emitArticleUpdated, subscribeArticleUpdated } from '@/lib/events/articles';
 import { subscribeAppCommand } from '@/lib/keyboard';
 import { FeedIcon } from '@/components/ui/FeedIcon';
@@ -882,7 +889,15 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
     markReadLabel,
     markUnreadLabel,
   }) => {
-    const [thumbFailed, setThumbFailed] = useState(false);
+    const [thumbState, setThumbState] = useState<'idle' | 'retried' | 'failed'>('idle');
+    const [thumbRetryNonce, setThumbRetryNonce] = useState(0);
+    const activeThumbUrlRef = useRef<string | undefined>(article.thumbnailUrl);
+
+    useEffect(() => {
+      activeThumbUrlRef.current = article.thumbnailUrl;
+      setThumbState('idle');
+      setThumbRetryNonce(0);
+    }, [article.thumbnailUrl]);
 
     const displayTitle = presentation?.title?.translatedTitle || article.title;
     const titleClass =
@@ -977,14 +992,48 @@ const ArticleItem: React.FC<ArticleItemProps> = React.memo(
                 : 'border-hairline bg-surface-elevated hover:border-hairline-strong hover:shadow-sm'
             )}
           >
-            {article.thumbnailUrl && !thumbFailed && (
+            {article.thumbnailUrl && thumbState !== 'failed' && (
               <div className="aspect-[16/9] w-full overflow-hidden bg-surface-rail">
                 <img
+                  key={`${article.thumbnailUrl}-${thumbRetryNonce}`}
                   src={article.thumbnailUrl}
                   alt=""
                   loading="lazy"
                   decoding="async"
-                  onError={() => setThumbFailed(true)}
+                  referrerPolicy="no-referrer"
+                  onLoad={() => {
+                    if (thumbState === 'retried' && article.thumbnailUrl) {
+                      markImageRefererOriginVerified(article.thumbnailUrl);
+                    }
+                  }}
+                  onError={() => {
+                    const thumbUrl = article.thumbnailUrl;
+                    if (!thumbUrl) {
+                      setThumbState('failed');
+                      return;
+                    }
+                    if (
+                      thumbState === 'idle' &&
+                      article.link &&
+                      shouldUseArticleUrlAsReferer(thumbUrl, article.link)
+                    ) {
+                      setThumbState('retried');
+                      void enableImageReferer(thumbUrl, article.link)
+                        .then(() => {
+                          if (activeThumbUrlRef.current !== thumbUrl) return;
+                          setThumbRetryNonce(n => n + 1);
+                        })
+                        .catch(() => {
+                          if (activeThumbUrlRef.current !== thumbUrl) return;
+                          setThumbState('failed');
+                        });
+                      return;
+                    }
+                    if (thumbState === 'retried' && !isImageRefererOriginVerified(thumbUrl)) {
+                      void clearImageReferer(thumbUrl).catch(() => {});
+                    }
+                    setThumbState('failed');
+                  }}
                   className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                 />
               </div>

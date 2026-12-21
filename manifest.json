@@ -4,6 +4,7 @@
   "version": "1.4.0",
   "description": "A modern RSS feed reader with powerful features",
   "permissions": [
+    "activeTab",
     "storage",
     "alarms",
     "notifications",
