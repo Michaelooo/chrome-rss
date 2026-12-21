@@ -1040,4 +1040,115 @@ describe('UI overhaul regressions and interactive features', () => {
       host.remove();
     }
   });
+
+  it('discovers feeds on active tab in PopupApp and supports one-click subscribe', async () => {
+    const { PopupApp } = await import('../src/pages/popup/PopupApp');
+    const { feedFetcher } = await import('../src/lib/fetcher/feed-fetcher');
+
+    const tabsQuery = vi.fn(async () => [
+      { id: 7, windowId: 1, url: 'https://github.com/Michaelooo/chrome-rss/releases' },
+    ]);
+    vi.stubGlobal('chrome', {
+      ...globalThis.chrome,
+      runtime: {
+        ...globalThis.chrome?.runtime,
+        getURL: path => `chrome-extension://ext-id/${path}`,
+        openOptionsPage: vi.fn(),
+        sendMessage: vi.fn(() => Promise.resolve()),
+      },
+      tabs: { query: tabsQuery, update: vi.fn(), create: vi.fn() },
+      windows: { update: vi.fn() },
+      action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn() },
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        '<html><head><link rel="alternate" type="application/atom+xml" title="chrome-rss Release Notes" href="https://github.com/Michaelooo/chrome-rss/releases.atom" /></head></html>',
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      )
+    );
+    const subscribeSpy = vi.spyOn(feedFetcher, 'subscribe').mockImplementationOnce(async (url, _folder, fallback) => {
+      const now = Date.now();
+      return db.feeds.add({
+        id: 'discovered-release-feed',
+        url,
+        title: fallback?.title || url,
+        updateInterval: 30,
+        lastFetchTime: now,
+        lastFetchStatus: 'success',
+        unreadCount: 1,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<PopupApp />));
+      await vi.waitFor(() => expect(host.textContent).toContain('chrome-rss Release Notes'));
+
+      const section = host.querySelector('section[aria-label*="popup.discoveredCount"]');
+      expect(section).toBeTruthy();
+      const subscribeBtn = [...section.querySelectorAll('button')].find(b =>
+        b.textContent?.includes('popup.subscribe')
+      );
+      expect(subscribeBtn).toBeTruthy();
+
+      await act(async () => subscribeBtn.click());
+      await vi.waitFor(() => expect(subscribeSpy).toHaveBeenCalledTimes(1));
+      expect(subscribeSpy).toHaveBeenCalledWith(
+        'https://github.com/Michaelooo/chrome-rss/releases.atom',
+        undefined,
+        {
+          title: 'chrome-rss Release Notes',
+          htmlUrl: 'https://github.com/Michaelooo/chrome-rss/releases',
+        }
+      );
+      await vi.waitFor(() => expect(section.textContent).toContain('popup.subscribed'));
+      expect(await db.feeds.get('discovered-release-feed')).toBeTruthy();
+
+      // Reopen PopupApp: already-subscribed feed stays hidden during auto discovery
+      await act(async () => root.unmount());
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          '<html><head><link rel="alternate" type="application/atom+xml" title="chrome-rss Release Notes" href="https://github.com/Michaelooo/chrome-rss/releases.atom" /></head></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        )
+      );
+      const reopenRoot = createRoot(host);
+      try {
+        await act(async () => reopenRoot.render(<PopupApp />));
+        await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+        expect(host.querySelector('section[aria-label*="popup.discoveredCount"]')).toBeNull();
+
+        // Manual discovery inside quick-add reveals the already-subscribed feed
+        fetchSpy.mockResolvedValueOnce(
+          new Response(
+            '<html><head><link rel="alternate" type="application/atom+xml" title="chrome-rss Release Notes" href="https://github.com/Michaelooo/chrome-rss/releases.atom" /></head></html>',
+            { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+          )
+        );
+        const quickAddBtn = host.querySelector('button[aria-label="popup.quickAdd"]');
+        await act(async () => quickAddBtn.click());
+        const discoverBtn = [...host.querySelectorAll('button')].find(b =>
+          b.textContent?.includes('popup.discoverFeeds')
+        );
+        expect(discoverBtn).toBeTruthy();
+        await act(async () => discoverBtn.click());
+        await vi.waitFor(() => {
+          const reopenedSection = host.querySelector('section[aria-label*="popup.discoveredCount"]');
+          expect(reopenedSection).toBeTruthy();
+          expect(reopenedSection.textContent).toContain('popup.subscribed');
+        });
+      } finally {
+        await act(async () => reopenRoot.unmount());
+      }
+    } finally {
+      fetchSpy.mockRestore();
+      subscribeSpy.mockRestore();
+      host.remove();
+    }
+  });
 });
