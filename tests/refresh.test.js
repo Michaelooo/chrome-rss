@@ -117,3 +117,36 @@ it('keeps the same-origin pause and limits simultaneous requests to four', async
   expect(shared).toHaveLength(2);
   expect(shared[1].time - shared[0].time).toBeGreaterThanOrEqual(1000);
 });
+
+it('uses the current global interval for feeds added without an override', async () => {
+  const settings = await getSettings();
+  const request = fixture(0);
+  await resetFeeds(['inherit']);
+  await db.feeds.toCollection().modify({ updateInterval: 0, lastFetchTime: Date.now() - 15 * 60_000 });
+  try {
+    await updateSettings({ defaultUpdateInterval: 60 });
+    await refresh(false);
+    expect(request).not.toHaveBeenCalled();
+    await updateSettings({ defaultUpdateInterval: 10 });
+    await refresh(false);
+    expect(request).toHaveBeenCalledTimes(1);
+  } finally {
+    await updateSettings({ defaultUpdateInterval: settings.defaultUpdateInterval });
+  }
+});
+
+it('refreshes only selected feeds and exposes progress until the batch finishes', async () => {
+  await resetFeeds(['chosen', 'other']);
+  const feed = await db.feeds.where('url').equals('https://chosen.example/0').first();
+  const [onMessage] = runtime.onMessage.addListener.mock.calls[0];
+  const send = message => new Promise(resolve => onMessage(message, {}, resolve));
+  let during;
+  const request = fixture(0, () => {
+    during = send({ type: 'GET_REFRESH_PROGRESS' });
+  });
+  const result = await send({ type: 'UPDATE_FEEDS', feedIds: [feed.id, feed.id] });
+  expect(result.success).toBe(true);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([feed.url]);
+  expect((await during).progress).toMatchObject({ completed: 0, total: 1, done: false });
+  expect((await send({ type: 'GET_REFRESH_PROGRESS' })).progress).toBeNull();
+});

@@ -162,7 +162,17 @@ export class FeedFetcher {
     }
   }
 
-  async subscribe(url: string, folderId?: string, fallback?: { title: string; htmlUrl?: string }) {
+  async subscribe(
+    url: string,
+    folderId?: string,
+    fallback?: {
+      title?: string;
+      customTitle?: string;
+      htmlUrl?: string;
+      fullContentFetch?: boolean;
+      updateInterval?: number;
+    }
+  ) {
     const [rss, favicon] = await Promise.all([
       this.fetchFeed(url),
       this.getFeedFavicon(url),
@@ -172,12 +182,14 @@ export class FeedFetcher {
         url,
         folderId,
         favicon,
-        title: rss.title || fallback?.title || url,
+        customTitle: fallback?.customTitle?.trim() || undefined,
+        title: fallback?.customTitle?.trim() || rss.title || fallback?.title || url,
         description: rss.description,
         link: rss.link || fallback?.htmlUrl,
+        fullContentFetch: fallback?.fullContentFetch ?? false,
         etag: rss.etag,
         lastModified: rss.lastModified,
-        updateInterval: 30,
+        updateInterval: fallback?.updateInterval ?? 0,
         lastFetchTime: Date.now(),
         lastFetchStatus: 'success',
         unreadCount: 0,
@@ -270,7 +282,7 @@ export class FeedFetcher {
         await updateFeed(feed.id, {
           ...(fresh.length
             ? {
-                title: rssFeed.title || current.title,
+                title: current.customTitle || rssFeed.title || current.title,
                 description: rssFeed.description || current.description,
                 link: rssFeed.link || current.link,
               }

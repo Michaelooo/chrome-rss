@@ -16,6 +16,7 @@ import {
   CalendarDays,
   RefreshCw,
   CheckCheck,
+  History,
   X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -23,13 +24,15 @@ import { ContextMenu } from '@/components/ui/ContextMenu';
 import { FeedIcon } from '@/components/ui/FeedIcon';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { showToast } from '@/components/ui/Toast';
+import { Button } from '@/components/ui/Button';
 import { useAppStore } from '@/store';
 import { cn, getLocalDateString } from '@/lib/utils';
 import type { Feed, Folder as FolderType } from '@/types';
 import {
+  moveFolder,
   updateFeedSortOrders,
   deleteFeed,
-  reorderFolders,
+  deleteFeeds,
   getStarredCount,
   getTodayCount,
   getDigestByDate,
@@ -42,9 +45,28 @@ import { AddFolderDialog } from '@/components/feed/AddFolderDialog';
 import { AddFeedDialog } from '@/components/feed/AddFeedDialog';
 import { FolderRenameDialog } from '@/components/feed/FolderRenameDialog';
 import { EditFeedDialog } from '@/components/feed/EditFeedDialog';
+import { MoveFeedsDialog } from '@/components/feed/MoveFeedsDialog';
+import { FeedUpdateOverviewDialog } from '@/components/feed/FeedUpdateOverviewDialog';
 import { FilterList } from '@/components/filter/FilterList';
+import {
+  buildFolderTree,
+  type FolderTreeNode,
+} from '@/lib/utils/folder-tree';
 
-type DragPayload = { type: 'feed'; id: string } | { type: 'folder'; id: string };
+type FolderDropPosition = 'before' | 'inside' | 'after';
+
+function folderDropPosition(event: React.DragEvent): FolderDropPosition {
+  const { top, height } = event.currentTarget.getBoundingClientRect();
+  const offset = (event.clientY - top) / height;
+  if (offset < 0.25) return 'before';
+  if (offset > 0.75) return 'after';
+  return 'inside';
+}
+
+type DragPayload =
+  | { type: 'feed'; id: string; feedIds?: string[] }
+  | { type: 'folder'; id: string };
+type SelectableItem = { key: string; feedIds: string[] };
 
 const DIGEST_SEEN_STORAGE_KEY = 'rss-digest-last-seen';
 
@@ -102,12 +124,13 @@ export const Sidebar: React.FC = () => {
     removeFilter,
   } = useAppStore();
 
-  const [orderedFolders, setOrderedFolders] = useState<FolderType[]>(folders);
   const [orderedFeedsByFolder, setOrderedFeedsByFolder] = useState<Map<string | 'root', Feed[]>>(
     new Map()
   );
   const [dragging, setDragging] = useState<DragPayload | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ type: 'folder' | 'root'; id?: string } | null>(
+  const [dropTarget, setDropTarget] = useState<{
+    type: 'folder' | 'root'; id?: string; position?: FolderDropPosition;
+  } | null>(
     null
   );
   const [starredCount, setStarredCount] = useState<number>(0);
@@ -119,6 +142,12 @@ export const Sidebar: React.FC = () => {
     unread: boolean;
   } | null>(null);
   const [showAddFolder, setShowAddFolder] = useState(false);
+  const [addSubfolderParent, setAddSubfolderParent] = useState<string | undefined>(undefined);
+  const [selectedFeedIds, setSelectedFeedIds] = useState<Set<string>>(() => new Set());
+  const [showMoveFeeds, setShowMoveFeeds] = useState(false);
+  const [showBatchDelete, setShowBatchDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [showUpdateOverview, setShowUpdateOverview] = useState(false);
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [renameFolder, setRenameFolder] = useState<FolderType | null>(null);
   const [editingFeed, setEditingFeed] = useState<Feed | null>(null);
@@ -127,6 +156,7 @@ export const Sidebar: React.FC = () => {
     { type: 'feed'; id: string; name: string } | { type: 'folder'; id: string; name: string } | null
   >(null);
   const droppedRef = useRef(false);
+  const lastSelectionKeyRef = useRef<string | null>(null);
 
   const showFeedIcons = settings?.showFeedIcons !== false;
 
@@ -137,6 +167,13 @@ export const Sidebar: React.FC = () => {
         .sort((a, b) => (a.sortOrder ?? a.createdAt) - (b.sortOrder ?? b.createdAt)),
     [feeds]
   );
+  const feedUnreadById = useMemo(
+    () => new Map(feeds.map(feed => [feed.id, feed.unreadCount || 0])),
+    [feeds]
+  );
+
+  // 侧栏按 parentId 组织成树，支持多层嵌套。
+  const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
 
   const feedsByFolderId = useMemo(() => {
     const map = new Map<string, Feed[]>();
@@ -153,9 +190,40 @@ export const Sidebar: React.FC = () => {
     return map;
   }, [feeds]);
 
-  useEffect(() => {
-    setOrderedFolders(folders);
-  }, [folders]);
+  // 每个文件夹包含的全部订阅源（含子文件夹）；文件夹角标和批量操作都用它。
+  const folderFeedIds = useMemo(() => {
+    const result = new Map<string, string[]>();
+    const visit = (node: FolderTreeNode): string[] => {
+      const ids = (orderedFeedsByFolder.get(node.folder.id) ?? []).map(feed => feed.id);
+      for (const child of node.children) ids.push(...visit(child));
+      result.set(node.folder.id, ids);
+      return ids;
+    };
+    for (const node of folderTree) visit(node);
+    return result;
+  }, [folderTree, orderedFeedsByFolder]);
+
+  // 当前展开状态下侧栏的可见选择单元，Shift 连选按这个顺序取区间
+  const selectableItems = useMemo(() => {
+    const items: SelectableItem[] = [];
+    const walk = (nodes: FolderTreeNode[]) => {
+      for (const node of nodes) {
+        items.push({
+          key: `folder:${node.folder.id}`,
+          feedIds: folderFeedIds.get(node.folder.id) ?? [],
+        });
+        if (node.folder.isExpanded ?? true) {
+          walk(node.children);
+          for (const feed of orderedFeedsByFolder.get(node.folder.id) ?? []) {
+            items.push({ key: `feed:${feed.id}`, feedIds: [feed.id] });
+          }
+        }
+      }
+    };
+    walk(folderTree);
+    for (const feed of rootFeeds) items.push({ key: `feed:${feed.id}`, feedIds: [feed.id] });
+    return items;
+  }, [folderTree, folderFeedIds, orderedFeedsByFolder, rootFeeds]);
 
   useEffect(() => {
     const next = new Map<string | 'root', Feed[]>();
@@ -285,11 +353,132 @@ export const Sidebar: React.FC = () => {
     });
   };
 
+  const clearFeedSelection = () => {
+    setSelectedFeedIds(new Set());
+    lastSelectionKeyRef.current = null;
+  };
+
+  const applySelectionClick = (
+    event: React.MouseEvent,
+    key: string,
+    feedIds: string[]
+  ) => {
+    const isToggle = event.ctrlKey || event.metaKey;
+    const isRange = event.shiftKey;
+    const anchor = lastSelectionKeyRef.current;
+    const anchorItem = anchor ? selectableItems.find(item => item.key === anchor) : undefined;
+
+    let rangeItems: SelectableItem[] | null = null;
+    if (isRange && anchorItem) {
+      const anchorIndex = selectableItems.findIndex(item => item.key === anchor);
+      const currentIndex = selectableItems.findIndex(item => item.key === key);
+      if (anchorIndex >= 0 && currentIndex >= 0) {
+        const [start, end] =
+          anchorIndex < currentIndex
+            ? [anchorIndex, currentIndex]
+            : [currentIndex, anchorIndex];
+        rangeItems = selectableItems.slice(start, end + 1);
+      }
+    }
+
+    setSelectedFeedIds(prev => {
+      const next = new Set(prev);
+      if (rangeItems) {
+        if (!isToggle) next.clear();
+        // Passing over a folder header must not select hidden or out-of-range feeds.
+        rangeItems.forEach(item => {
+          if (item.key.startsWith('folder:') && item.key !== key && item.key !== anchor) return;
+          item.feedIds.forEach(id => next.add(id));
+        });
+        return next;
+      }
+      if (isToggle && prev.size === 0 && anchor && anchor !== key && anchorItem) {
+        anchorItem.feedIds.forEach(id => next.add(id));
+      }
+      const allSelected = feedIds.length > 0 && feedIds.every(id => next.has(id));
+      if (allSelected) feedIds.forEach(id => next.delete(id));
+      else feedIds.forEach(id => next.add(id));
+      return next;
+    });
+
+    lastSelectionKeyRef.current = key;
+  };
+
+  const handleFeedClickWithSelection = (event: React.MouseEvent, feedId: string) => {
+    const key = `feed:${feedId}`;
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      clearFeedSelection();
+      lastSelectionKeyRef.current = key;
+      handleFeedClick(feedId);
+      return;
+    }
+    applySelectionClick(event, key, [feedId]);
+  };
+
+  const handleFolderClickWithSelection = (
+    event: React.MouseEvent,
+    folderId: string,
+    feedIds: string[]
+  ) => {
+    const key = `folder:${folderId}`;
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      clearFeedSelection();
+      lastSelectionKeyRef.current = key;
+      handleFolderClick(folderId);
+      return;
+    }
+    applySelectionClick(event, key, feedIds);
+  };
+
+  const handleRefreshSelected = () => {
+    if (selectedFeedIds.size === 0) return;
+    chrome.runtime?.sendMessage(
+      { type: 'UPDATE_FEEDS', feedIds: Array.from(selectedFeedIds) },
+      (response?: { success?: boolean; error?: string }) => {
+        if (chrome.runtime.lastError) {
+          console.error('Failed to refresh selected feeds:', chrome.runtime.lastError.message);
+          showToast({ title: t('toolbar.refreshFailed'), variant: 'error' });
+          return;
+        }
+        if (response && !response.success) {
+          console.error('Failed to refresh selected feeds:', response.error);
+          showToast({ title: t('toolbar.refreshFailed'), variant: 'error' });
+          return;
+        }
+        showToast({ title: t('toolbar.refreshCompleted'), variant: 'success' });
+        void loadFeeds();
+      }
+    );
+  };
+
+  const handleDeleteSelected = async () => {
+    if (selectedFeedIds.size === 0) {
+      setShowBatchDelete(false);
+      return;
+    }
+    setDeleting(true);
+    try {
+      await deleteFeeds([...selectedFeedIds]);
+      if (uiState.selectedFeedId && selectedFeedIds.has(uiState.selectedFeedId)) {
+        setUIState({ selectedFeedId: undefined, selectedArticleId: undefined });
+      }
+      setShowBatchDelete(false);
+      clearFeedSelection();
+      await loadFeeds();
+      await updateUnreadBadge();
+    } catch {
+      showToast({ title: t('sidebar.deleteFeedFailed'), variant: 'error' });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleToggleFolderExpand = async (folder: FolderType) => {
     await updateFolder(folder.id, { isExpanded: !folder.isExpanded });
   };
 
   const selectSmartView = (filterBy: 'all' | 'today' | 'unread' | 'starred') => {
+    clearFeedSelection();
     setUIState({
       selectedFeedId: undefined,
       selectedFolderId: undefined,
@@ -305,6 +494,7 @@ export const Sidebar: React.FC = () => {
       setTodayDigestMeta(prev => (prev ? { ...prev, unread: false } : prev));
       window.dispatchEvent(new CustomEvent('chrome-rss-digest-viewed'));
     }
+    clearFeedSelection();
     setUIState({
       selectedFeedId: undefined,
       selectedFolderId: undefined,
@@ -388,6 +578,7 @@ export const Sidebar: React.FC = () => {
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('application/json', JSON.stringify(payload));
     e.dataTransfer.setData('text/plain', payload.id);
+    droppedRef.current = false;
     setDragging(payload);
   };
 
@@ -398,7 +589,7 @@ export const Sidebar: React.FC = () => {
 
     if (dragging.type === 'folder') {
       if (target.type === 'folder' && target.id) {
-        setDropTarget({ type: 'folder', id: target.id });
+        setDropTarget({ type: 'folder', id: target.id, position: folderDropPosition(e) });
       } else if (target.type === 'root') {
         setDropTarget({ type: 'root' });
       }
@@ -435,47 +626,27 @@ export const Sidebar: React.FC = () => {
     e.preventDefault();
     e.stopPropagation();
     setDropTarget(null);
-    droppedRef.current = true;
-
-    let payload: DragPayload | null = null;
-    try {
-      const raw = e.dataTransfer.getData('application/json');
-      if (raw) payload = JSON.parse(raw) as DragPayload;
-    } catch {
-      const id = e.dataTransfer.getData('text/plain');
-      if (id) payload = { type: 'feed', id };
-    }
-
-    if (!payload) {
-      setDragging(null);
-      return;
-    }
+    const payload = dragging;
+    droppedRef.current = payload?.type === 'feed';
+    if (!payload) return;
 
     if (payload.type === 'feed') {
-      if (target.type === 'folder' && target.id) {
-        await moveFeedToFolder(payload.id, target.id);
-      } else if (target.type === 'root') {
-        await moveFeedToFolder(payload.id, undefined);
+      const feedIds = payload.feedIds?.length ? payload.feedIds : [payload.id];
+      try {
+        await moveFeedToFolder(feedIds, target.id);
+        clearFeedSelection();
+      } catch {
+        showToast({ title: t('moveFeeds.failed'), variant: 'error' });
       }
-    } else if (payload.type === 'folder' && target.type === 'folder' && target.id) {
-      const srcIdx = orderedFolders.findIndex(f => f.id === payload!.id);
-      const tgtIdx = orderedFolders.findIndex(f => f.id === target.id);
-      if (srcIdx === -1 || tgtIdx === -1) return;
-      const next = [...orderedFolders];
-      const [moved] = next.splice(srcIdx, 1);
-      next.splice(tgtIdx, 0, moved);
-      setOrderedFolders(next);
-      await reorderFolders(next.map(f => f.id));
-    } else if (payload.type === 'folder' && target.type === 'root') {
-      const srcIdx = orderedFolders.findIndex(f => f.id === payload!.id);
-      if (srcIdx === -1) return;
-      const next = [...orderedFolders];
-      const [moved] = next.splice(srcIdx, 1);
-      next.push(moved);
-      setOrderedFolders(next);
-      await reorderFolders(next.map(f => f.id));
+    } else {
+      const position = target.type === 'folder' ? folderDropPosition(e) : 'inside';
+      try {
+        await moveFolder(payload.id, target.id, position);
+        await loadFolders();
+      } catch {
+        showToast({ title: t('sidebar.moveFolderFailed'), variant: 'error' });
+      }
     }
-
     setDragging(null);
   };
 
@@ -547,11 +718,19 @@ export const Sidebar: React.FC = () => {
         <button
           type="button"
           draggable
-          onDragStart={e => handleDragStart(e, { type: 'feed', id: feed.id })}
+          onDragStart={e =>
+            handleDragStart(e, {
+              type: 'feed',
+              id: feed.id,
+              feedIds: selectedFeedIds.has(feed.id)
+                ? Array.from(selectedFeedIds)
+                : [feed.id],
+            })
+          }
           onDragOver={e => handleDragOver(e, { type: 'feed', id: feed.id })}
           onDragEnd={handleDragEnd}
           onDrop={e => e.preventDefault()}
-          onClick={() => handleFeedClick(feed.id)}
+          onClick={event => handleFeedClickWithSelection(event, feed.id)}
           title={errorTooltip || feed.title}
           className={cn(
             'w-full max-w-full min-w-0 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
@@ -559,6 +738,8 @@ export const Sidebar: React.FC = () => {
             isSelected
               ? 'bg-editorial-accent-soft text-editorial-accent font-medium'
               : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary',
+            selectedFeedIds.has(feed.id) &&
+              'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50',
             dragging?.type === 'feed' && dragging.id === feed.id && 'opacity-50'
           )}
         >
@@ -578,19 +759,35 @@ export const Sidebar: React.FC = () => {
     );
   };
 
-  const renderFolder = (folder: FolderType) => {
+  const renderFolder = (node: FolderTreeNode, depth = 0) => {
+    const { folder } = node;
     const folderFeeds = orderedFeedsByFolder.get(folder.id) ?? [];
-    const folderUnread = folderFeeds.reduce((sum, f) => sum + (f.unreadCount || 0), 0);
+    const descendantFeedIds = folderFeedIds.get(folder.id) ?? [];
+    const folderUnread = descendantFeedIds.reduce(
+      (sum, feedId) => sum + (feedUnreadById.get(feedId) || 0),
+      0
+    );
     const isExpanded = folder.isExpanded ?? true;
     const isSelected = uiState.selectedFolderId === folder.id && !uiState.specialView;
     const isDropTarget = dropTarget?.type === 'folder' && dropTarget.id === folder.id;
+    const indentStyle = depth > 0
+      ? { marginLeft: 14, width: 'calc(100% - 14px)' }
+      : undefined;
 
     return (
-      <div key={folder.id} className="w-full max-w-full overflow-hidden">
+      <div key={folder.id} style={indentStyle} className="w-full max-w-full overflow-hidden">
         <ContextMenu
           items={[
             {
-              label: t('sidebar.refreshFolder'),
+              label: t('sidebar.addSubfolder'),
+              icon: <FolderPlus className="w-3.5 h-3.5" />,
+              onClick: () => {
+                setAddSubfolderParent(folder.id);
+                setShowAddFolder(true);
+              },
+            },
+            {
+              label: t('sidebar.refreshFolderFeeds'),
               icon: <RefreshCw className="w-3.5 h-3.5" />,
               onClick: () => handleRefreshFolder(folder),
             },
@@ -601,10 +798,9 @@ export const Sidebar: React.FC = () => {
               disabled: folderUnread === 0,
             },
             {
-              label: t('sidebar.rename'),
+              label: t('sidebar.editInfo'),
               icon: <Pencil className="w-3.5 h-3.5" />,
               onClick: () => setRenameFolder(folder),
-              dividerBefore: true,
             },
             {
               label: t('sidebar.deleteFolder'),
@@ -626,7 +822,13 @@ export const Sidebar: React.FC = () => {
               isSelected
                 ? 'bg-editorial-accent-soft text-editorial-accent font-medium'
                 : 'text-ink-primary hover:bg-surface-hover',
-              isDropTarget && 'ring-2 ring-editorial-accent/60'
+              descendantFeedIds.length > 0 && descendantFeedIds.every(id => selectedFeedIds.has(id)) &&
+                'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50',
+              isDropTarget && (dropTarget.position === 'before'
+                ? 'shadow-[inset_0_2px_var(--accent)]'
+                : dropTarget.position === 'after'
+                  ? 'shadow-[inset_0_-2px_var(--accent)]'
+                  : 'ring-2 ring-editorial-accent/60')
             )}
           >
             <button
@@ -642,7 +844,9 @@ export const Sidebar: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => handleFolderClick(folder.id)}
+              onClick={event => handleFolderClickWithSelection(
+                event, folder.id, descendantFeedIds
+              )}
               className="flex-1 min-w-0 flex items-center gap-2 py-1.5 pr-2.5 text-left"
             >
               <Folder className="w-3.5 h-3.5 flex-shrink-0 opacity-75" />
@@ -653,6 +857,7 @@ export const Sidebar: React.FC = () => {
         </ContextMenu>
         {isExpanded && (
           <div className="mt-0.5 space-y-0.5">
+            {node.children.map(child => renderFolder(child, depth + 1))}
             {folderFeeds.map(feed => renderFeedItem(feed, true))}
           </div>
         )}
@@ -688,6 +893,15 @@ export const Sidebar: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setShowUpdateOverview(true)}
+            className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
+            title={t('sidebar.updateOverview')}
+            aria-label={t('sidebar.updateOverview')}
+          >
+            <History className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => setShowAddFeed(true)}
             className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
             title={t('sidebar.addFeed')}
@@ -696,7 +910,10 @@ export const Sidebar: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setShowAddFolder(true)}
+            onClick={() => {
+              setAddSubfolderParent(undefined);
+              setShowAddFolder(true);
+            }}
             className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
             title={t('sidebar.addFolder')}
           >
@@ -758,7 +975,7 @@ export const Sidebar: React.FC = () => {
           </nav>
 
           <div className="border-t border-hairline pt-3 space-y-1">
-            {orderedFolders.map(folder => renderFolder(folder))}
+            {folderTree.map(node => renderFolder(node))}
 
             {dragging && (
               <div
@@ -776,7 +993,7 @@ export const Sidebar: React.FC = () => {
               </div>
             )}
 
-            {rootFeeds.length > 0 && orderedFolders.length > 0 && (
+            {rootFeeds.length > 0 && folders.length > 0 && (
               <div className="px-2.5 pt-2 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                 {t('sidebar.uncategorized')}
               </div>
@@ -789,7 +1006,65 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      <AddFolderDialog open={showAddFolder} onOpenChange={setShowAddFolder} onFolderAdded={loadFolders} />
+      {selectedFeedIds.size > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-hairline bg-surface-rail/80 p-2">
+          <span className="shrink-0 text-xs text-ink-muted">
+            {t('sidebar.selectedCount', {
+              count: selectedFeedIds.size,
+            })}
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-2 text-xs"
+              onClick={handleRefreshSelected}
+              aria-label={t('sidebar.refreshSelected')}
+              title={t('sidebar.refreshSelected')}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-2 text-xs"
+              onClick={() => setShowMoveFeeds(true)}
+              aria-label={t('sidebar.moveSelected')}
+              title={t('sidebar.moveSelected')}
+            >
+              <Folder className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-2 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+              onClick={() => setShowBatchDelete(true)}
+              aria-label={t('sidebar.deleteSelected')}
+              title={t('sidebar.deleteSelected')}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-2 text-xs text-ink-muted"
+              onClick={clearFeedSelection}
+            >
+              {t('sidebar.clearSelection')}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <AddFolderDialog
+        open={showAddFolder}
+        onOpenChange={open => {
+          setShowAddFolder(open);
+          if (!open) setAddSubfolderParent(undefined);
+        }}
+        onFolderAdded={loadFolders}
+        defaultParentId={addSubfolderParent}
+      />
       <AddFeedDialog open={showAddFeed} onOpenChange={setShowAddFeed} onFeedAdded={loadFeeds} />
       <FolderRenameDialog
         open={!!renameFolder}
@@ -805,6 +1080,18 @@ export const Sidebar: React.FC = () => {
           setEditingFeed(null);
           void loadFeeds();
         }}
+      />
+      <MoveFeedsDialog
+        open={showMoveFeeds}
+        onOpenChange={setShowMoveFeeds}
+        feedIds={Array.from(selectedFeedIds)}
+        onMoved={() => {
+          clearFeedSelection();
+        }}
+      />
+      <FeedUpdateOverviewDialog
+        open={showUpdateOverview}
+        onOpenChange={setShowUpdateOverview}
       />
 
       {/* Accessible Radix Dialog for Filter Rules */}
@@ -838,6 +1125,18 @@ export const Sidebar: React.FC = () => {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <ConfirmDialog
+        open={showBatchDelete}
+        onOpenChange={setShowBatchDelete}
+        title={t('sidebar.deleteSelected')}
+        description={t('sidebar.confirmDeleteFeeds', { count: selectedFeedIds.size })}
+        confirmLabel={t('common.delete')}
+        cancelLabel={t('common.cancel')}
+        destructive
+        loading={deleting}
+        onConfirm={handleDeleteSelected}
+      />
 
       <ConfirmDialog
         open={!!pendingDelete}

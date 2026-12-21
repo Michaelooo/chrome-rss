@@ -1,8 +1,8 @@
 // Background service worker for Chrome extension
-import { db, getAllFeeds, getFeedsByFolder, getSettings, addDigest, getDigestByDate, enforceRetentionPolicy } from '../lib/storage/db';
+import { db, getAllFeeds, getFeedsByFolderTree, getSettings, addDigest, getDigestByDate, enforceRetentionPolicy } from '../lib/storage/db';
 import { feedFetcher } from '../lib/fetcher/feed-fetcher';
 import { updateUnreadBadge } from '../lib/chrome/badge';
-import { broadcastRefreshProgress } from '../lib/events/broadcast';
+import { broadcastRefreshProgress, type RefreshProgressEvent } from '../lib/events/broadcast';
 import { getLocalDateString } from '../lib/utils';
 import { getAIConfig, chatCompletion, createAICompletionSession, getConfiguredAIProviders, isArtifactFromConfiguredProvider } from '../lib/ai/client';
 import { buildSummarizePrompt, buildDigestPrompt, buildTitleTranslationPrompt, buildBodyTranslationPrompt, buildAttentionAnalysisPrompt, parseJSONResponse } from '../lib/ai/prompts';
@@ -70,6 +70,13 @@ async function maybeRunScheduledRetention(force = false): Promise<void> {
   }
 }
 
+let currentRefreshProgress: RefreshProgressEvent | null = null;
+
+function publishRefreshProgress(progress: Omit<RefreshProgressEvent, 'type'>) {
+  currentRefreshProgress = progress.done ? null : { type: 'FEED_REFRESH_PROGRESS', ...progress };
+  broadcastRefreshProgress(progress);
+}
+
 let activeRefresh: { force: boolean; done: Promise<void> } | undefined;
 
 function updateAllFeeds(force = false): Promise<void> {
@@ -88,9 +95,12 @@ async function refreshFeedBatch(targetFeeds: Feed[], force: boolean): Promise<{ 
   let completedCount = 0;
   let failedCount = 0;
 
+  const defaultInterval = !force && targetFeeds.some(feed => !feed.updateInterval)
+    ? (await getSettings()).defaultUpdateInterval
+    : 30;
   const byOrigin = new Map<string, Feed[]>();
   for (const feed of targetFeeds) {
-    if (!force && Date.now() - feed.lastFetchTime < feed.updateInterval * 60_000) continue;
+    if (!force && Date.now() - feed.lastFetchTime < (feed.updateInterval || defaultInterval) * 60_000) continue;
     let origin = feed.url;
     try { origin = new URL(feed.url).origin; } catch { /* Let the fetcher record invalid URLs. */ }
     const group = byOrigin.get(origin);
@@ -102,7 +112,7 @@ async function refreshFeedBatch(targetFeeds: Feed[], force: boolean): Promise<{ 
   for (const group of byOrigin.values()) totalToFetch += group.length;
 
   if (totalToFetch > 0) {
-    broadcastRefreshProgress({
+    publishRefreshProgress({
       completed: 0,
       total: totalToFetch,
       failed: 0,
@@ -124,7 +134,7 @@ async function refreshFeedBatch(targetFeeds: Feed[], force: boolean): Promise<{ 
         } else {
           failedCount += 1;
         }
-        broadcastRefreshProgress({
+        publishRefreshProgress({
           completed: completedCount,
           total: totalToFetch,
           failed: failedCount,
@@ -135,16 +145,18 @@ async function refreshFeedBatch(targetFeeds: Feed[], force: boolean): Promise<{ 
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, byOrigin.size) }, updateOrigins));
-
-  if (totalToFetch > 0) {
-    broadcastRefreshProgress({
-      completed: totalToFetch,
-      total: totalToFetch,
-      failed: failedCount,
-      newArticles: newArticlesCount,
-      done: true,
-    });
+  try {
+    await Promise.all(Array.from({ length: Math.min(4, byOrigin.size) }, updateOrigins));
+  } finally {
+    if (totalToFetch > 0) {
+      publishRefreshProgress({
+        completed: completedCount,
+        total: totalToFetch,
+        failed: failedCount,
+        newArticles: newArticlesCount,
+        done: true,
+      });
+    }
   }
 
   return { updatedCount, newArticlesCount };
@@ -205,8 +217,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true; // Keep channel open for async response
   }
 
-  if (message.type === 'UPDATE_FOLDER_FEEDS') {
-    updateFolderFeeds(message.folderId)
+  if (message.type === 'GET_REFRESH_PROGRESS') {
+    sendResponse({ progress: currentRefreshProgress });
+    return false;
+  }
+
+  if (message.type === 'UPDATE_FOLDER_FEEDS' || message.type === 'UPDATE_FEEDS') {
+    const feeds = message.type === 'UPDATE_FOLDER_FEEDS'
+      ? getFeedsByFolderTree(message.folderId)
+      : db.feeds.where('id').anyOf(message.feedIds ?? []).toArray();
+    feeds.then(refreshSelectedFeeds)
       .then(result => sendResponse({ success: true, ...result }))
       .catch(error => sendResponse({ success: false, error: error.message }));
     return true;
@@ -380,8 +400,7 @@ async function updateSingleFeed(feedId: string) {
   return result;
 }
 
-async function updateFolderFeeds(folderId: string) {
-  const feeds = await getFeedsByFolder(folderId);
+async function refreshSelectedFeeds(feeds: Feed[]) {
   const result = await refreshFeedBatch(feeds, true);
   await updateUnreadBadge();
   await chrome.runtime.sendMessage({ type: 'FEEDS_UPDATED' }).catch(() => {});

@@ -9,12 +9,13 @@ export interface Feed {
   favicon?: string;
   folderId?: string;
   sortOrder?: number;
-  updateInterval: number; // in minutes
+  updateInterval: number; // Minutes, 0 follows the global interval
   lastFetchTime: number;
   lastFetchStatus: 'success' | 'error' | 'pending';
   lastFetchError?: string;
   unreadCount: number;
   fullContentFetch?: boolean;
+  customTitle?: string;
   etag?: string;
   lastModified?: string;
   createdAt: number;

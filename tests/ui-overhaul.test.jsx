@@ -1152,3 +1152,63 @@ describe('UI overhaul regressions and interactive features', () => {
     }
   });
 });
+
+
+it('refreshes only the feeds selected with Cmd and Shift in the sidebar', async () => {
+  const { Sidebar } = await import('../src/components/layout/Sidebar');
+  const feeds = ['One', 'Two', 'Three', 'Four'].map((title, index) => ({
+    id: title, title, url: 'https://example.test/' + index, sortOrder: index,
+    unreadCount: 0, lastFetchTime: 1, updateInterval: 30, lastFetchStatus: 'success',
+  }));
+  useAppStore.getState().replaceFeeds(feeds);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const click = async (title, keys = {}) => {
+    const el = host.querySelector('button[title="' + title + '"]');
+    expect(el).toBeTruthy();
+    await act(async () => el.dispatchEvent(new MouseEvent('click', { bubbles: true, ...keys })));
+  };
+  try {
+    await act(async () => root.render(<Sidebar />));
+    await click('One');
+    await click('Three', { shiftKey: true });
+    await click('Two', { metaKey: true });
+    await click('sidebar.refreshSelected');
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+      { type: 'UPDATE_FEEDS', feedIds: ['One', 'Three'] }, expect.any(Function)
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useAppStore.getState().replaceFeeds([]);
+  }
+});
+
+it('restores progress on popup open and ignores a snapshot that arrives after completion', async () => {
+  const { PopupApp } = await import('../src/pages/popup/PopupApp');
+  const { broadcastRefreshProgress } = await import('../src/lib/events/broadcast');
+  let reply;
+  chrome.runtime.sendMessage.mockImplementation((message, callback) => {
+    if (message.type === 'GET_REFRESH_PROGRESS') reply = callback;
+  });
+  const progress = { completed: 1, total: 3, failed: 0, newArticles: 0, done: false, currentFeedTitle: 'Running' };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<PopupApp />));
+    await act(async () => reply({ progress }));
+    expect(host.textContent).toContain('Running');
+    await act(async () => root.render(<PopupApp key="reopened" />));
+    await act(async () => broadcastRefreshProgress({ ...progress, currentFeedTitle: 'Live' }));
+    await vi.waitFor(() => expect(host.textContent).toContain('Live'));
+    await act(async () => broadcastRefreshProgress({ ...progress, done: true }));
+    await vi.waitFor(() => expect(host.textContent).not.toContain('Live'));
+    await act(async () => reply({ progress }));
+    expect(host.textContent).not.toContain('Running');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

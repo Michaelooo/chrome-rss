@@ -3,7 +3,7 @@ import type { Feed, Article, Folder, Settings, UIState, FeedFilter, ViewMode, So
 import type { RefreshProgressEvent } from '@/lib/events/broadcast';
 import {
   getAllFeeds,
-  getRootFolders,
+  getAllFolders,
   getSettings,
   updateSettings as updateSettingsDb,
   addFolder as addFolderDb,
@@ -46,7 +46,7 @@ interface AppStore {
   addFolder: (folder: Omit<Folder, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
   updateFolder: (id: string, updates: Partial<Folder>) => Promise<void>;
   deleteFolder: (id: string) => Promise<void>;
-  moveFeedToFolder: (feedId: string, folderId?: string) => Promise<void>;
+  moveFeedToFolder: (feedId: string | string[], folderId?: string) => Promise<void>;
   addFilter: (filter: Omit<FeedFilter, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
   updateFilter: (id: string, updates: Partial<FeedFilter>) => Promise<void>;
   removeFilter: (id: string) => Promise<void>;
@@ -154,7 +154,7 @@ export const useAppStore = create<AppStore>((set) => ({
 
   loadFolders: async () => {
     try {
-      const folders = await getRootFolders();
+      const folders = await getAllFolders();
       set({ folders });
     } catch (error) {
       console.error('Failed to load folders:', error);
@@ -245,20 +245,20 @@ export const useAppStore = create<AppStore>((set) => ({
 
   addFolder: async (folder) => {
     const id = await addFolderDb(folder);
-    const folders = await getRootFolders();
+    const folders = await getAllFolders();
     set({ folders });
     return id;
   },
 
   updateFolder: async (id, updates) => {
     await updateFolderDb(id, updates);
-    const folders = await getRootFolders();
+    const folders = await getAllFolders();
     set({ folders });
   },
 
   deleteFolder: async (id) => {
     await deleteFolderDb(id);
-    const folders = await getRootFolders();
+    const folders = await getAllFolders();
     set({ folders });
   },
 

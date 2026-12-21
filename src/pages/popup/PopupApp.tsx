@@ -218,15 +218,30 @@ export const PopupApp: React.FC = () => {
   }, [loadData]);
 
   useEffect(() => {
+    let acceptSnapshot = true;
     const unsubscribe = subscribeRefreshProgress(event => {
-      setRefreshProgress(event);
+      acceptSnapshot = false;
+      setRefreshProgress(event.done ? null : event);
       setRefreshing(!event.done);
-      if (event.done) {
-        void loadData();
-        window.setTimeout(() => setRefreshProgress(null), 1500);
-      }
+      if (event.done) void loadData();
     });
-    return unsubscribe;
+
+    // A live broadcast takes precedence over a delayed reply to the initial progress query.
+    chrome.runtime?.sendMessage?.(
+      { type: 'GET_REFRESH_PROGRESS' },
+      (response?: { progress?: RefreshProgressEvent | null }) => {
+        if (chrome.runtime?.lastError || !acceptSnapshot) return;
+        const progress = response?.progress;
+        if (progress && !progress.done && progress.total > 0) {
+          setRefreshProgress(progress);
+          setRefreshing(true);
+        }
+      }
+    );
+    return () => {
+      acceptSnapshot = false;
+      unsubscribe();
+    };
   }, [loadData]);
 
   useEffect(() => {
