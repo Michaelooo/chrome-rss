@@ -455,23 +455,22 @@
     "failed": "移动失败，请稍后重试"
   },
   "feedUpdate": {
-    "title": "订阅源最近更新",
-    "desc": "按最新文章发布时间排序；同一地址的重复订阅源合并为一行。",
-    "columnTitle": "订阅源标题",
-    "columnLatest": "最近更新",
-    "columnStatus": "状态",
-    "columnFolder": "所属文件夹",
+    "title": "最近更新",
+    "desc": "按最新文章发布时间排序，选择订阅源即可查看文章。",
     "never": "从未更新",
     "justNow": "刚刚",
     "minutesAgo": "{{count}} 分钟前",
     "hoursAgo": "{{count}} 小时前",
     "daysAgo": "{{count}} 天前",
     "statusOk": "正常",
-    "statusError": "错误",
+    "statusError": "刷新失败",
     "statusPending": "等待中",
     "unfiled": "未分类",
     "folderUnknown": "未知文件夹",
     "empty": "还没有订阅源。",
-    "loadFailed": "加载失败，请重试。"
+    "loadFailed": "加载失败，请重试。",
+    "search": "搜索订阅源或文件夹",
+    "errors": "异常",
+    "noResults": "没有匹配的订阅源"
   }
 }

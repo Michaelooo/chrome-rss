@@ -25,6 +25,7 @@ import { FeedIcon } from '@/components/ui/FeedIcon';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { showToast } from '@/components/ui/Toast';
 import { Button } from '@/components/ui/Button';
+import { QuickTipProvider, ToolButton } from '@/components/ui/QuickTip';
 import { useAppStore } from '@/store';
 import { cn, getLocalDateString } from '@/lib/utils';
 import type { Feed, Folder as FolderType } from '@/types';
@@ -880,45 +881,42 @@ export const Sidebar: React.FC = () => {
           {t('sidebar.feeds')}
         </span>
         <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              void loadFilters();
-              setShowFilters(true);
-            }}
-            className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
-            title={t('sidebar.filterRules')}
-          >
-            <Filter className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowUpdateOverview(true)}
-            className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
-            title={t('sidebar.updateOverview')}
-            aria-label={t('sidebar.updateOverview')}
-          >
-            <History className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowAddFeed(true)}
-            className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
-            title={t('sidebar.addFeed')}
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAddSubfolderParent(undefined);
-              setShowAddFolder(true);
-            }}
-            className="p-1 rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary transition-colors"
-            title={t('sidebar.addFolder')}
-          >
-            <FolderPlus className="w-3.5 h-3.5" />
-          </button>
+          <QuickTipProvider>
+            <ToolButton
+              onClick={() => {
+                void loadFilters();
+                setShowFilters(true);
+              }}
+              className="h-6 w-6 rounded-md p-0 text-ink-muted"
+              label={t('sidebar.filterRules')}
+            >
+              <Filter className="w-3.5 h-3.5" />
+            </ToolButton>
+            <ToolButton
+              onClick={() => setShowUpdateOverview(true)}
+              className="h-6 w-6 rounded-md p-0 text-ink-muted"
+              label={t('sidebar.updateOverview')}
+            >
+              <History className="w-3.5 h-3.5" />
+            </ToolButton>
+            <ToolButton
+              onClick={() => setShowAddFeed(true)}
+              className="h-6 w-6 rounded-md p-0 text-ink-muted"
+              label={t('sidebar.addFeed')}
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </ToolButton>
+            <ToolButton
+              onClick={() => {
+                setAddSubfolderParent(undefined);
+                setShowAddFolder(true);
+              }}
+              className="h-6 w-6 rounded-md p-0 text-ink-muted"
+              label={t('sidebar.addFolder')}
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+            </ToolButton>
+          </QuickTipProvider>
         </div>
       </div>
 
@@ -1014,36 +1012,29 @@ export const Sidebar: React.FC = () => {
             })}
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="px-2 text-xs"
-              onClick={handleRefreshSelected}
-              aria-label={t('sidebar.refreshSelected')}
-              title={t('sidebar.refreshSelected')}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="px-2 text-xs"
-              onClick={() => setShowMoveFeeds(true)}
-              aria-label={t('sidebar.moveSelected')}
-              title={t('sidebar.moveSelected')}
-            >
-              <Folder className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="px-2 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
-              onClick={() => setShowBatchDelete(true)}
-              aria-label={t('sidebar.deleteSelected')}
-              title={t('sidebar.deleteSelected')}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
+            <QuickTipProvider>
+              <ToolButton
+                className="px-2 text-xs"
+                onClick={handleRefreshSelected}
+                label={t('sidebar.refreshSelected')}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </ToolButton>
+              <ToolButton
+                className="px-2 text-xs"
+                onClick={() => setShowMoveFeeds(true)}
+                label={t('sidebar.moveSelected')}
+              >
+                <Folder className="h-3.5 w-3.5" />
+              </ToolButton>
+              <ToolButton
+                className="px-2 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+                onClick={() => setShowBatchDelete(true)}
+                label={t('sidebar.deleteSelected')}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </ToolButton>
+            </QuickTipProvider>
             <Button
               variant="ghost"
               size="sm"
@@ -1092,6 +1083,10 @@ export const Sidebar: React.FC = () => {
       <FeedUpdateOverviewDialog
         open={showUpdateOverview}
         onOpenChange={setShowUpdateOverview}
+        onSelect={feedId => {
+          clearFeedSelection();
+          handleFeedClick(feedId);
+        }}
       />
 
       {/* Accessible Radix Dialog for Filter Rules */}

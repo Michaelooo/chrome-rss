@@ -1165,7 +1165,7 @@ it('refreshes only the feeds selected with Cmd and Shift in the sidebar', async 
   document.body.append(host);
   const root = createRoot(host);
   const click = async (title, keys = {}) => {
-    const el = host.querySelector('button[title="' + title + '"]');
+    const el = host.querySelector(`button[title="${title}"], button[aria-label="${title}"]`);
     expect(el).toBeTruthy();
     await act(async () => el.dispatchEvent(new MouseEvent('click', { bubbles: true, ...keys })));
   };
@@ -1210,5 +1210,94 @@ it('restores progress on popup open and ignores a snapshot that arrives after co
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it('shows quick tips on the subscription icons without a second native title', async () => {
+  const { Sidebar } = await import('../src/components/layout/Sidebar');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Sidebar />));
+    const actions = ['filterRules', 'updateOverview', 'addFeed', 'addFolder'].map(key =>
+      host.querySelector(`button[aria-label="sidebar.${key}"]`)
+    );
+    for (const button of actions) {
+      expect(button).toBeTruthy();
+      expect(button.hasAttribute('title')).toBe(false);
+    }
+    await act(async () => {
+      actions[1].dispatchEvent(new MouseEvent('pointermove', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 170));
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('sidebar.updateOverview');
+    await act(async () => actions[1].dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    await act(async () => actions[3].focus());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('sidebar.addFolder');
+    await act(async () => actions[3].blur());
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('filters recent updates by folder and failure, then opens the newest matching subscription', async () => {
+  const { Sidebar } = await import('../src/components/layout/Sidebar');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const now = Date.now();
+  const makeFeed = (id, url, title, status = 'success') => ({
+    id, title, url, lastFetchStatus: status, lastFetchTime: now,
+    folderId: id === 'other' ? undefined : 'dev', unreadCount: 0, updateInterval: 30,
+  });
+  const feeds = [
+    makeFeed('older', 'https://example.test/rss/', 'Old', 'error'),
+    makeFeed('other', 'https://example.test/news', 'News'),
+    makeFeed('newer', 'https://example.test/rss', 'Current'),
+  ];
+  await db.folders.put({ id: 'dev', name: 'Engineering', order: 0, isExpanded: true });
+  await db.feeds.bulkPut(feeds);
+  await db.articles.bulkPut(feeds.map((feed, index) => ({
+    id: feed.id, feedId: feed.id, pubDate: now - (2 - index) * 1000, title: feed.title, isRead: true,
+  })));
+  useAppStore.getState().replaceFeeds(feeds);
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const items = () => [...dialog().querySelectorAll('li button')];
+  try {
+    await act(async () => root.render(<Sidebar />));
+    const trigger = host.querySelector('[aria-label="sidebar.updateOverview"]');
+    await act(async () => trigger.click());
+    await vi.waitFor(() => expect(items()).toHaveLength(2));
+    expect(items()[0].textContent).toContain('Current');
+    expect(items()[0].textContent).toContain('×2');
+    const input = dialog().querySelector('input[type="search"]');
+    expect(document.activeElement).toBe(input);
+    const search = async value => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await search('engineering');
+    expect(items()).toHaveLength(1);
+    await search('unknown');
+    expect(dialog().textContent).toContain('feedUpdate.noResults');
+    await search('');
+    await act(async () => dialog().querySelector('button[aria-pressed]').click());
+    expect(items()).toHaveLength(1);
+    expect(items()[0].textContent).toContain('feedUpdate.statusError');
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    expect(document.activeElement).toBe(items()[0]);
+    await act(async () => items()[0].click());
+    expect(dialog()).toBeNull();
+    expect(useAppStore.getState().uiState.selectedFeedId).toBe('newer');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    await db.folders.delete('dev');
+    useAppStore.getState().replaceFeeds([]);
+    useAppStore.getState().setUIState({ selectedFeedId: undefined });
   }
 });

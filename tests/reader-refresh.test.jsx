@@ -40,7 +40,7 @@ it('keeps the current feed selected when a toolbar refresh updates multiple feed
         {...article, id: 'outside', title: 'outside-feed', feedId: 'other'},
       ]);
       sendMessage.mockClear();
-      await act(async () => host.querySelector('[title="toolbar.refresh"]').click());
+      await act(async () => host.querySelector('[aria-label="toolbar.refresh"]').click());
       expect(sendMessage.mock.calls[0][0]).toEqual({type: 'UPDATE_ALL_FEEDS', force: true});
       await act(async () => {
         for (const listener of listeners) listener({type: 'FEEDS_UPDATED'});

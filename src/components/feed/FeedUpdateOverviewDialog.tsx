@@ -1,7 +1,10 @@
 import { normalizeFeedUrlForCompare } from '@/lib/fetcher/feed-discovery';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { X } from 'lucide-react';
+import { AlertCircle, ChevronRight, History, Search, X } from 'lucide-react';
+import { FeedIcon } from '@/components/ui/FeedIcon';
+import { QuickTip, QuickTipProvider } from '@/components/ui/QuickTip';
+import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { getAllFeeds, getAllFolders, getLatestArticleTimes } from '@/lib/storage/db';
 import { folderPath } from '@/lib/utils/folder-tree';
@@ -11,11 +14,14 @@ import type { Feed, Folder } from '@/types';
 interface FeedUpdateOverviewDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onSelect: (feedId: string) => void;
 }
 
 interface Row {
-  /** 同一 URL 的多个订阅源合并成一行，这里存它们的 id */
-  feedIds: string[];
+  /** 同一地址的订阅源合并，点击后打开最近有文章的那个。 */
+  feedId: string;
+  count: number;
+  favicon?: string;
   title: string;
   url: string;
   folderLabels: string[];
@@ -27,14 +33,26 @@ interface Row {
 export const FeedUpdateOverviewDialog: React.FC<FeedUpdateOverviewDialogProps> = ({
   open,
   onOpenChange,
+  onSelect,
 }) => {
   const { t } = useTranslation();
   const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(false);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const [query, setQuery] = useState('');
+  const [errorsOnly, setErrorsOnly] = useState(false);
+  const unknownFolder = t('feedUpdate.folderUnknown');
+  const unfiled = t('feedUpdate.unfiled');
+  const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setQuery('');
+      setErrorsOnly(false);
+      return;
+    }
     let cancelled = false;
 
     const load = async () => {
@@ -56,16 +74,19 @@ export const FeedUpdateOverviewDialog: React.FC<FeedUpdateOverviewDialogProps> =
           const folderLabel = feed.folderId
             ? folderById.has(feed.folderId)
               ? folderPath(folders, feed.folderId)
-              : t('feedUpdate.folderUnknown')
-            : t('feedUpdate.unfiled');
+              : unknownFolder
+            : unfiled;
 
           const key = normalizeFeedUrlForCompare(feed.url);
           const existing = byUrl.get(key);
           if (existing) {
-            existing.feedIds.push(feed.id);
+            existing.count += 1;
             const latest = latestTimes.get(feed.id);
             if (latest !== undefined && (existing.latestPubDate ?? 0) < latest) {
               existing.latestPubDate = latest;
+              existing.feedId = feed.id;
+              existing.title = feed.title || feed.url;
+              existing.favicon = feed.favicon;
             }
             if (feed.lastFetchStatus === 'error') {
               existing.status = 'error';
@@ -78,7 +99,9 @@ export const FeedUpdateOverviewDialog: React.FC<FeedUpdateOverviewDialogProps> =
           }
 
           byUrl.set(key, {
-            feedIds: [feed.id],
+            feedId: feed.id,
+            count: 1,
+            favicon: feed.favicon,
             title: feed.title || feed.url,
             url: feed.url,
             folderLabels: [folderLabel],
@@ -104,102 +127,160 @@ export const FeedUpdateOverviewDialog: React.FC<FeedUpdateOverviewDialogProps> =
     return () => {
       cancelled = true;
     };
-  }, [open, t]);
+  }, [open, unknownFolder, unfiled]);
 
-  const header = useMemo(
-    () => (
-      <div className="grid grid-cols-[1fr_100px_110px_80px] gap-3 border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-500 dark:border-gray-800 dark:text-gray-400">
-        <span>{t('feedUpdate.columnTitle')}</span>
-        <span className="text-right">{t('feedUpdate.columnLatest')}</span>
-        <span className="text-center">{t('feedUpdate.columnStatus')}</span>
-        <span className="truncate">{t('feedUpdate.columnFolder')}</span>
-      </div>
-    ),
-    [t]
+  const search = query.trim().toLowerCase();
+  const errorCount = rows.filter(row => row.status === 'error').length;
+  const visible = rows.filter(row =>
+    (!errorsOnly || row.status === 'error') &&
+    (!search || [row.title, row.url, ...row.folderLabels].some(text => text.toLowerCase().includes(search)))
   );
+
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [query, errorsOnly]);
+
+  const select = (row: Row) => {
+    onOpenChange(false);
+    onSelect(row.feedId);
+  };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl dark:bg-gray-900">
-          <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-gray-800">
-            <div>
-              <Dialog.Title className="text-base font-semibold text-gray-900 dark:text-gray-100">
-                {t('feedUpdate.title')}
-              </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                {t('feedUpdate.desc')}
-              </Dialog.Description>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px]" />
+        <Dialog.Content
+          className="fixed left-1/2 top-[max(14dvh,calc(50dvh-14rem))] z-50 flex max-h-[min(72dvh,28rem)] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-hairline-strong bg-surface-paper text-ink-primary shadow-2xl focus:outline-none"
+          onOpenAutoFocus={event => {
+            event.preventDefault();
+            previousFocus.current = document.activeElement as HTMLElement;
+            inputRef.current?.focus();
+          }}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            previousFocus.current?.focus({ preventScroll: true });
+          }}
+        >
+          <div className="shrink-0 space-y-3 border-b border-hairline px-4 pb-3 pt-4">
+            <div className="flex items-center gap-2">
+              <History className="h-4 w-4 text-editorial-accent" aria-hidden="true" />
+              <Dialog.Title className="text-base font-semibold">{t('feedUpdate.title')}</Dialog.Title>
+              <Dialog.Description className="sr-only">{t('feedUpdate.desc')}</Dialog.Description>
+              {!loading && !failed && (
+                <span className="text-xs tabular-nums text-ink-muted" aria-live="polite">
+                  {visible.length === rows.length ? rows.length : [visible.length, rows.length].join(' / ')}
+                </span>
+              )}
+              <QuickTipProvider>
+                <QuickTip label={t('common.close')}>
+                  <Dialog.Close className="-mr-1 ml-auto rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-editorial-accent">
+                    <X className="h-4 w-4" />
+                  </Dialog.Close>
+                </QuickTip>
+              </QuickTipProvider>
             </div>
-            <Dialog.Close asChild>
-              <button className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
-                <X className="h-5 w-5" />
+            <div className="flex items-center gap-2">
+              <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-hairline bg-surface-rail px-2.5 focus-within:border-hairline-strong focus-within:bg-surface-elevated">
+                <Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
+                <input
+                  ref={inputRef}
+                  type="search"
+                  aria-label={t('feedUpdate.search')}
+                  placeholder={t('feedUpdate.search')}
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-ink-primary outline-none placeholder:text-ink-muted"
+                  value={query}
+                  onChange={event => setQuery(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.nativeEvent.isComposing || !visible.length) return;
+                    if (event.key === 'Enter') select(visible[0]);
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      listRef.current?.querySelector('button')?.focus();
+                    }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                aria-pressed={errorsOnly}
+                disabled={!errorCount && !errorsOnly}
+                onClick={() => setErrorsOnly(current => !current)}
+                className={cn(
+                  'flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium tabular-nums focus-visible:outline-editorial-accent disabled:opacity-50',
+                  errorsOnly
+                    ? 'border-editorial-accent bg-editorial-accent-soft text-editorial-accent'
+                    : 'border-hairline text-ink-secondary enabled:hover:bg-surface-hover'
+                )}
+              >
+                <AlertCircle className={cn('h-3.5 w-3.5', errorCount > 0 && 'text-editorial-accent')} />
+                {t('feedUpdate.errors')} {errorCount}
               </button>
-            </Dialog.Close>
+            </div>
           </div>
 
-          {loading ? (
-            <div className="flex flex-1 items-center justify-center py-16 text-sm text-gray-500">
-              {t('common.loading')}
-            </div>
-          ) : failed ? (
-            <div className="flex flex-1 items-center justify-center py-16 text-sm text-red-600 dark:text-red-400">
-              {t('feedUpdate.loadFailed')}
-            </div>
-          ) : rows.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center py-16 text-sm text-gray-500">
-              {t('feedUpdate.empty')}
-            </div>
+          {loading || failed || !visible.length ? (
+            <p role="status" className="px-4 py-10 text-center text-sm text-ink-muted">
+              {loading ? t('common.loading') : failed ? t('feedUpdate.loadFailed')
+                : rows.length ? t('feedUpdate.noResults') : t('feedUpdate.empty')}
+            </p>
           ) : (
-            <>
-              {header}
-              <div className="flex-1 overflow-y-auto">
-                {rows.map(row => (
-                  <div
-                    key={row.url}
-                    className="grid grid-cols-[1fr_100px_110px_80px] items-center gap-3 border-b border-gray-100 px-4 py-2 text-sm last:border-b-0 dark:border-gray-800/60"
-                    title={row.url}
+            <ul
+              ref={listRef}
+              className="editorial-scroll min-h-0 overflow-y-auto overscroll-contain p-1.5"
+              onKeyDown={event => {
+                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                event.preventDefault();
+                const item = (event.target as HTMLElement).closest('li');
+                const up = event.key === 'ArrowUp';
+                const next = up ? item?.previousElementSibling : item?.nextElementSibling;
+                if (next) next.querySelector('button')?.focus();
+                else if (up) inputRef.current?.focus();
+              }}
+            >
+              {visible.map(row => {
+                const error = row.status === 'error' && row.lastError;
+                const button = (
+                  <button
+                    type="button"
+                    onClick={() => select(row)}
+                    className="group flex w-full items-center gap-3 rounded-lg px-2.5 py-1.5 text-left hover:bg-surface-hover focus-visible:bg-editorial-accent-soft focus-visible:outline-none"
                   >
-                    <span className="min-w-0 truncate text-gray-800 dark:text-gray-200">
-                      {row.title}
-                      {row.feedIds.length > 1 && (
-                        <span className="ml-1.5 rounded bg-gray-100 px-1 text-[10px] text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-                          ×{row.feedIds.length}
+                    <FeedIcon favicon={row.favicon} title={row.title} size="md" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-[13px] font-medium leading-5" title={error ? undefined : row.url}>
+                        <span className="truncate">{row.title}</span>
+                        {row.count > 1 && <span className="text-xs text-ink-muted">×{row.count}</span>}
+                      </span>
+                      <span className="flex items-center gap-1.5 text-[11px] leading-4 text-ink-muted">
+                        {row.status === 'error' ? (
+                          <span className="shrink-0 text-editorial-accent">{t('feedUpdate.statusError')}</span>
+                        ) : row.status === 'pending' ? (
+                          <span className="shrink-0">{t('feedUpdate.statusPending')}</span>
+                        ) : (
+                          <span className="sr-only">{t('feedUpdate.statusOk')}</span>
+                        )}
+                        <span className="truncate" title={error ? undefined : row.folderLabels.join(' · ')}>
+                          {row.folderLabels.join(' · ')}
                         </span>
-                      )}
+                      </span>
                     </span>
-                    <span className="text-right text-xs tabular-nums text-gray-600 dark:text-gray-400">
+                    <span className="shrink-0 text-xs tabular-nums text-ink-secondary">
                       {formatFeedUpdateAge(row.latestPubDate, t)}
                     </span>
-                    <span className="text-center text-xs">
-                      {row.status === 'error' ? (
-                        <span
-                          className="rounded bg-red-50 px-1.5 py-0.5 text-red-600 dark:bg-red-900/30 dark:text-red-400"
-                          title={row.lastError || undefined}
-                        >
-                          {t('feedUpdate.statusError')}
-                        </span>
-                      ) : row.status === 'pending' ? (
-                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-                          {t('feedUpdate.statusPending')}
-                        </span>
-                      ) : (
-                        <span className="rounded bg-green-50 px-1.5 py-0.5 text-green-600 dark:bg-green-900/30 dark:text-green-400">
-                          {t('feedUpdate.statusOk')}
-                        </span>
-                      )}
-                    </span>
-                    <span
-                      className="min-w-0 truncate text-xs text-gray-500 dark:text-gray-400"
-                      title={row.folderLabels.join(' / ')}
-                    >
-                      {row.folderLabels.join(' / ')}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-muted opacity-40 group-hover:text-editorial-accent group-hover:opacity-100" />
+                  </button>
+                );
+                return (
+                  <li key={row.url}>
+                    {error ? (
+                      <QuickTipProvider>
+                        <QuickTip label={error} describe>{button}</QuickTip>
+                      </QuickTipProvider>
+                    ) : button}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </Dialog.Content>
       </Dialog.Portal>

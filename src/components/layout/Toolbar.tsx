@@ -12,7 +12,7 @@ import {
   Command,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/Button';
+import { QuickTip, QuickTipProvider, ToolButton } from '@/components/ui/QuickTip';
 import { ImportExportDialog } from '@/components/feed/ImportExportDialog';
 import { StorageManagementDialog } from '@/components/feed/StorageManagementDialog';
 import { useAppStore } from '@/store';
@@ -80,25 +80,20 @@ export const Toolbar: React.FC = () => {
       : null;
 
   return (
-    <>
+    <QuickTipProvider>
       <header className="h-11 flex-shrink-0 border-b border-hairline bg-surface-paper/95 backdrop-blur-sm flex items-center px-3 gap-2">
         <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
+          <ToolButton
             onClick={() => setUIState({ sidebarCollapsed: !uiState.sidebarCollapsed })}
-            title={t('toolbar.toggleSidebar')}
-            aria-label={t('toolbar.toggleSidebar')}
+            label={t('toolbar.toggleSidebar')}
             className="h-7 w-7 px-0"
           >
             <PanelLeft className="w-4 h-4" />
-          </Button>
+          </ToolButton>
 
-          <Button
-            variant="ghost"
-            size="sm"
+          <ToolButton
             onClick={handleRefresh}
-            title={t('toolbar.refresh')}
+            label={t('toolbar.refresh')}
             disabled={refreshing}
             className={cn('h-7 gap-1.5 px-2', progressText && 'text-editorial-accent')}
           >
@@ -106,7 +101,7 @@ export const Toolbar: React.FC = () => {
             {progressText && (
               <span className="tabular-nums text-[11px] font-medium">{progressText}</span>
             )}
-          </Button>
+          </ToolButton>
         </div>
 
         <div className="flex-1 max-w-md mx-auto">
@@ -129,95 +124,87 @@ export const Toolbar: React.FC = () => {
             />
             <div className="absolute right-1.5 flex items-center gap-1">
               {draftQuery && (
+                <QuickTip label={t('articleList.clearSearch')}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftQuery('');
+                      setUIState({ searchQuery: '' });
+                    }}
+                    className="rounded p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </QuickTip>
+              )}
+              <QuickTip label={`${t('toolbar.commandPalette')} (⌘K)`}>
                 <button
                   type="button"
-                  aria-label={t('articleList.clearSearch')}
-                  onClick={() => {
-                    setDraftQuery('');
-                    setUIState({ searchQuery: '' });
-                  }}
-                  className="rounded p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+                  onClick={() => dispatchAppCommand('open-command-palette')}
+                  className="inline-flex items-center gap-0.5 rounded border border-hairline-strong bg-surface-elevated px-1.5 py-0.5 text-[10px] font-mono text-ink-muted transition-colors hover:border-editorial-accent/50 hover:text-ink-primary"
                 >
-                  <X className="h-3 w-3" />
+                  <Command className="h-2.5 w-2.5" />K
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => dispatchAppCommand('open-command-palette')}
-                title={`${t('toolbar.commandPalette')} (⌘K)`}
-                className="inline-flex items-center gap-0.5 rounded border border-hairline-strong bg-surface-elevated px-1.5 py-0.5 text-[10px] font-mono text-ink-muted transition-colors hover:border-editorial-accent/50 hover:text-ink-primary"
-              >
-                <Command className="h-2.5 w-2.5" />K
-              </button>
+              </QuickTip>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
+          <ToolButton
             onClick={() => setUIState({ zenMode: !uiState.zenMode })}
-            title={`${t('toolbar.zenMode')} (z)`}
+            label={`${t('toolbar.zenMode')} (z)`}
             className="h-7 w-7 px-0"
           >
             <Maximize2 className="w-3.5 h-3.5" />
-          </Button>
+          </ToolButton>
 
-          <Button
-            variant="ghost"
-            size="sm"
+          <ToolButton
             onClick={() => dispatchAppCommand('open-shortcuts')}
-            title={`${t('toolbar.shortcuts')} (?)`}
+            label={`${t('toolbar.shortcuts')} (?)`}
             className="h-7 w-7 px-0"
           >
             <Keyboard className="w-3.5 h-3.5" />
-          </Button>
+          </ToolButton>
 
-          <Button
-            variant="ghost"
-            size="sm"
+          <ToolButton
             onClick={() => setShowStorageDialog(true)}
-            title={t('toolbar.storageManagement')}
+            label={t('toolbar.storageManagement')}
             className="h-7 w-7 px-0"
           >
             <HardDrive className="w-3.5 h-3.5" />
-          </Button>
+          </ToolButton>
 
-          <Button
-            variant="ghost"
-            size="sm"
+          <ToolButton
             onClick={() => setShowImportDialog(true)}
-            title={t('toolbar.importExport')}
+            label={t('toolbar.importExport')}
             className="h-7 w-7 px-0"
           >
             <Upload className="w-3.5 h-3.5" />
-          </Button>
+          </ToolButton>
 
-          <Button
-            variant="ghost"
-            size="sm"
+          <ToolButton
             onClick={() => chrome.runtime.openOptionsPage()}
-            title={t('toolbar.settings')}
+            label={t('toolbar.settings')}
             className="h-7 w-7 px-0"
           >
             <Settings className="w-3.5 h-3.5" />
-          </Button>
+          </ToolButton>
 
           <span className="mx-0.5 h-4 w-px bg-hairline" />
 
-          <a
-            href={GITHUB_REPO_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={t('toolbar.githubRepo')}
-            aria-label={t('toolbar.githubRepo')}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M12 .5C5.73.5.5 5.73.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.08 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.79 0c2.2-1.49 3.18-1.18 3.18-1.18.63 1.6.23 2.78.11 3.08.75.81 1.2 1.84 1.2 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5z" />
-            </svg>
-          </a>
+          <QuickTip label={t('toolbar.githubRepo')}>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 .5C5.73.5.5 5.73.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.08 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.79 0c2.2-1.49 3.18-1.18 3.18-1.18.63 1.6.23 2.78.11 3.08.75.81 1.2 1.84 1.2 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5z" />
+              </svg>
+            </a>
+          </QuickTip>
         </div>
       </header>
 
@@ -232,6 +219,6 @@ export const Toolbar: React.FC = () => {
         onOpenChange={setShowStorageDialog}
         onCompleted={handleImportCompleted}
       />
-    </>
+    </QuickTipProvider>
   );
 };

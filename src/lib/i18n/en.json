@@ -455,23 +455,22 @@
     "failed": "Move failed, please try again later"
   },
   "feedUpdate": {
-    "title": "Feed update status",
-    "desc": "Sorted by latest article date; duplicate URLs are merged into one row.",
-    "columnTitle": "Feed",
-    "columnLatest": "Latest",
-    "columnStatus": "Status",
-    "columnFolder": "Folder",
+    "title": "Recent updates",
+    "desc": "Feeds are sorted by latest article. Choose a feed to view its articles.",
     "never": "Never",
     "justNow": "Just now",
     "minutesAgo": "{{count}} min ago",
     "hoursAgo": "{{count}} h ago",
     "daysAgo": "{{count}} d ago",
     "statusOk": "OK",
-    "statusError": "Error",
+    "statusError": "Refresh failed",
     "statusPending": "Pending",
     "unfiled": "Unfiled",
     "folderUnknown": "Unknown folder",
     "empty": "No feeds yet.",
-    "loadFailed": "Failed to load, please retry."
+    "loadFailed": "Failed to load, please retry.",
+    "search": "Search feeds or folders",
+    "errors": "Errors",
+    "noResults": "No matching feeds"
   }
 }
