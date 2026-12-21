@@ -11,7 +11,7 @@ const ALLOWED_TAGS = [
 
 const ALLOWED_ATTR = [
   'alt', 'aria-label', 'class', 'colspan', 'controls', 'data-block-id', 'decoding',
-  'fetchpriority', 'height', 'href', 'id', 'loading', 'poster', 'preload', 'rel',
+  'fetchpriority', 'height', 'href', 'id', 'loading', 'poster', 'preload', 'referrerpolicy', 'rel',
   'rowspan', 'sizes', 'src', 'srcset', 'target', 'title', 'type', 'width',
 ];
 

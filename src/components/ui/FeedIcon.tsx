@@ -55,6 +55,7 @@ export const FeedIcon: React.FC<FeedIconProps> = React.memo(
             alt=""
             loading="lazy"
             decoding="async"
+            referrerPolicy="no-referrer"
             onError={() => setFailed(true)}
             className={cn(sizeClass, 'rounded-[3px] object-contain')}
           />

@@ -133,6 +133,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
         <img
           src={current.src}
           alt={current.alt || t('articleReader.imagePreviewAlt')}
+          referrerPolicy="no-referrer"
           onClick={() => setZoomed(z => !z)}
           className={cn(
             'rounded-lg object-contain shadow-2xl transition-all duration-200',

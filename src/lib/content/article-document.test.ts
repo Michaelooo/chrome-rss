@@ -130,4 +130,48 @@ describe('buildArticleDocument', () => {
     expect(parsed.body.textContent).toContain('正文第一段内容。');
     expect(Array.from(parsed.querySelectorAll('p')).some(p => p.textContent?.trim() === '' && !p.querySelector('img'))).toBe(false);
   });
+
+  it('unwraps jintiankansha WeChat proxy images, adds no-referrer, and removes 1px tracking pixels', async () => {
+    const doc = await buildArticleDocument(
+      article({
+        title: '开源社区反击Anthropic',
+        link: 'http://weixin.sogou.com/weixin?type=2&query=test',
+        content: `
+          <div class="rich_media_content" id="js_content">
+            <p><img class="rich_pages wxw-img" src="http://img2.jintiankansha.me/get?src=http://mmbiz.qpic.cn/sz_mmbiz_png/abc/640?wx_fmt=png&amp;from=appmsg" /></p>
+            <p>正文内容。</p>
+            <img alt="" height="1px" width="1px" src="http://www.jintiankansha.me/rss_static/114115/ECybEB84xe" style="width: 1px; height: 1px; display: none;" />
+          </div>
+        `,
+      })
+    );
+
+    expect(doc).not.toBeNull();
+    const parsed = new DOMParser().parseFromString(doc!.canonicalHtml, 'text/html');
+    const imgs = Array.from(parsed.querySelectorAll('img'));
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0].getAttribute('src')).toBe('https://mmbiz.qpic.cn/sz_mmbiz_png/abc/640?wx_fmt=png&from=appmsg');
+    expect(imgs[0].getAttribute('referrerpolicy')).toBe('no-referrer');
+  });
+
+  it('unwraps wechat2rss img-proxy images and normalizes video poster URLs', async () => {
+    const doc = await buildArticleDocument(
+      article({
+        title: '智谱发布新模型',
+        link: 'https://wechat2rss.bestblogs.dev/feed/123',
+        content: `
+          <p><img src="https://wechat2rss.bestblogs.dev/img-proxy/?k=f5a9bcb2&amp;u=https%3A%2F%2Fmmbiz.qpic.cn%2Fsz_mmbiz_jpg%2Fabc%2F0%3Fwx_fmt%3Djpeg" /></p>
+          <video controls poster="http://img2.jintiankansha.me/get?src=http://mmbiz.qpic.cn/sz_mmbiz_jpg/poster/640?wx_fmt=jpeg&amp;from=appmsg"></video>
+        `,
+      })
+    );
+
+    expect(doc).not.toBeNull();
+    const parsed = new DOMParser().parseFromString(doc!.canonicalHtml, 'text/html');
+    const img = parsed.querySelector('img');
+    const video = parsed.querySelector('video');
+    expect(img?.getAttribute('src')).toBe('https://mmbiz.qpic.cn/sz_mmbiz_jpg/abc/0?wx_fmt=jpeg');
+    expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(video?.getAttribute('poster')).toBe('https://mmbiz.qpic.cn/sz_mmbiz_jpg/poster/640?wx_fmt=jpeg&from=appmsg');
+  });
 });

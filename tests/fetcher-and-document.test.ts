@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { parseOpmlWithStructure } from '../src/lib/opml';
 import { addFeed, db, updateSettings } from '../src/lib/storage/db';
 import { FeedFetcher } from '../src/lib/fetcher/feed-fetcher';
-import { fetchFullContent } from '../src/lib/fetcher/full-content-fetcher';
+import { fetchFullContent, isAutoFullContentBlockedUrl } from '../src/lib/fetcher/full-content-fetcher';
 import {
   getOrBuildArticleDocument,
   invalidateArticleDocumentCache,
@@ -278,6 +278,15 @@ describe('HelloGitHub periodical full-content extraction', () => {
     expect(extracted).not.toContain('wx_img');
     expect(extracted).toContain('https://i.qbitai.com/wp-content/uploads/2026/12/real-content.webp');
     expect(extracted).toContain('正文第一段');
+  });
+
+  it('blocks auto full-content fetch for Sogou and aggregator redirect URLs', () => {
+    expect(isAutoFullContentBlockedUrl('http://weixin.sogou.com/weixin?type=2&query=test')).toBe(true);
+    expect(isAutoFullContentBlockedUrl('https://plink.anyfeeder.com/weixin/almosthuman2014')).toBe(true);
+    expect(isAutoFullContentBlockedUrl('https://wechat2rss.bestblogs.dev/feed/123')).toBe(true);
+    expect(isAutoFullContentBlockedUrl('')).toBe(true);
+    expect(isAutoFullContentBlockedUrl('https://sspai.com/post/121117')).toBe(false);
+    expect(isAutoFullContentBlockedUrl('https://www.qbitai.com/2026/12/517454.html')).toBe(false);
   });
 });
 

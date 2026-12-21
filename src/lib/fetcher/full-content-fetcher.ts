@@ -31,9 +31,29 @@ function detectEncoding(buffer: ArrayBuffer, contentType: string): string {
  */
 const FULL_CONTENT_TIMEOUT_MS = 20_000;
 const HELLOGITHUB_PERIODICAL_PATTERN = /^https?:\/\/(?:www\.)?hellogithub\.com\/periodical\/volume\/\d+(?:[/?#]|$)/i;
+const AUTO_FULL_CONTENT_BLOCKED_HOSTS = [
+  'weixin.sogou.com',
+  'plink.anyfeeder.com',
+  'wechat2rss.bestblogs.dev',
+];
 
 export function isHelloGitHubPeriodicalUrl(url: string): boolean {
   return HELLOGITHUB_PERIODICAL_PATTERN.test(url.trim());
+}
+
+export function isAutoFullContentBlockedUrl(url?: string): boolean {
+  if (!url) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return true;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true;
+  const host = parsed.hostname.toLowerCase();
+  return AUTO_FULL_CONTENT_BLOCKED_HOSTS.some(
+    domain => host === domain || host.endsWith(`.${domain}`)
+  );
 }
 
 function escapeHtml(value: string): string {

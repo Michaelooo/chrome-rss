@@ -36,6 +36,58 @@ const IMG_TAG_REGEX = /<img\b[^>]*>/gi;
 const ATTR_REGEX = /\b(data-src|data-original|data-lazy-src|src|width|height|id|class)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 const PLACEHOLDER_IMG_REGEX = /(?:spacer|transparent|blank|placeholder|pixel|1x1|tracking|beacon)(?:[-_./?]|$)/i;
 const SAFE_IMG_PROTOCOL_REGEX = /^(?:https?:|\/|\.\/|\.\.\/)/i;
+const PIXEL_DIMENSION_REGEX = /^(\d+(?:\.\d+)?)(?:px)?$/i;
+const JINTIANKANSHA_PROXY_HOST_REGEX = /^img\d*\.jintiankansha\.me$/i;
+const WECHAT_IMAGE_HOST_REGEX = /(?:^|\.)(?:qpic|qlogo)\.cn$/i;
+
+export function normalizeImageUrl(rawUrl: string): string {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return rawUrl;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+
+  if (JINTIANKANSHA_PROXY_HOST_REGEX.test(parsed.hostname) && parsed.pathname === '/get') {
+    const rawMatch = parsed.search.match(/(?:\?|&)src=(.+)$/i);
+    let candidate = rawMatch ? rawMatch[1] : null;
+    if (!candidate || !/^https?:\/\//i.test(candidate)) {
+      candidate = parsed.searchParams.get('src');
+    }
+    if (candidate) {
+      try {
+        const inner = new URL(candidate);
+        if (inner.protocol === 'http:' || inner.protocol === 'https:') {
+          parsed = inner;
+        }
+      } catch {
+        // Keep original URL if embedded src is malformed
+      }
+    }
+  } else if (parsed.pathname.replace(/\/+$/, '') === '/img-proxy') {
+    const candidate = parsed.searchParams.get('u');
+    if (candidate) {
+      try {
+        const inner = new URL(candidate);
+        if (
+          (inner.protocol === 'http:' || inner.protocol === 'https:') &&
+          WECHAT_IMAGE_HOST_REGEX.test(inner.hostname)
+        ) {
+          parsed = inner;
+        }
+      } catch {
+        // Keep original URL if embedded u param is malformed
+      }
+    }
+  }
+
+  if (parsed.protocol === 'http:' && WECHAT_IMAGE_HOST_REGEX.test(parsed.hostname)) {
+    parsed.protocol = 'https:';
+  }
+
+  return parsed.href;
+}
 
 export function decodeHtmlEntities(input: string): string {
   if (!input || !input.includes('&')) return input;
@@ -105,8 +157,10 @@ export function extractFirstImageUrl(html: string, baseUrl?: string): string | u
       if (val) attrs[key] = decodeHtmlEntities(val);
     }
 
-    const width = Number(attrs.width);
-    const height = Number(attrs.height);
+    const widthMatch = attrs.width ? attrs.width.match(PIXEL_DIMENSION_REGEX) : null;
+    const heightMatch = attrs.height ? attrs.height.match(PIXEL_DIMENSION_REGEX) : null;
+    const width = widthMatch ? parseFloat(widthMatch[1]) : NaN;
+    const height = heightMatch ? parseFloat(heightMatch[1]) : NaN;
     if ((Number.isFinite(width) && width > 0 && width <= 4) || (Number.isFinite(height) && height > 0 && height <= 4)) {
       continue;
     }
@@ -127,13 +181,13 @@ export function extractFirstImageUrl(html: string, baseUrl?: string): string | u
       if (!SAFE_IMG_PROTOCOL_REGEX.test(candidate)) continue;
 
       if (/^https?:/i.test(candidate)) {
-        return candidate;
+        return normalizeImageUrl(candidate);
       }
       if (baseUrl) {
         try {
           const resolved = new URL(candidate, baseUrl);
           if (resolved.protocol === 'http:' || resolved.protocol === 'https:') {
-            return resolved.href;
+            return normalizeImageUrl(resolved.href);
           }
         } catch {
           // ignore malformed URL
