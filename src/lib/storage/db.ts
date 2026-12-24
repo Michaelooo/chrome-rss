@@ -912,15 +912,23 @@ export async function moveFolder(
   });
 }
 
-export async function deleteFolder(id: string): Promise<void> {
+export async function deleteFolders(ids: string[]): Promise<void> {
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length === 0) return;
   await db.transaction('rw', db.folders, db.feeds, async () => {
-    const folder = await db.folders.get(id);
-    if (!folder) return;
-    const { parentId } = folder;
-    await db.folders.where('parentId').equals(id).modify({ parentId });
-    await db.feeds.where('folderId').equals(id).modify({ folderId: parentId });
-    await db.folders.delete(id);
+    for (const id of uniqueIds) {
+      const folder = await db.folders.get(id);
+      if (!folder) continue;
+      const nextParentId = folder.parentId === id ? undefined : folder.parentId;
+      await db.folders.where('parentId').equals(id).modify({ parentId: nextParentId });
+      await db.feeds.where('folderId').equals(id).modify({ folderId: nextParentId });
+      await db.folders.delete(id);
+    }
   });
+}
+
+export async function deleteFolder(id: string): Promise<void> {
+  return deleteFolders([id]);
 }
 
 /** Returns every folder, including nested ones, ordered by order. */

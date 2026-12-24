@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   db, addFolder, addFeed, getAllFolders, getRootFolders, getFeedsByFolderTree,
-  moveFolder, updateFolder, deleteFolder, moveFeedToFolder, deleteFeeds,
+  moveFolder, updateFolder, deleteFolder, deleteFolders, moveFeedToFolder, deleteFeeds,
 } from './db';
 import { buildFolderTree } from '@/lib/utils/folder-tree';
 
@@ -172,4 +172,39 @@ it('批量移动与删除仅影响明确选中的订阅源', async () => {
   expect(await getFeedsByFolderTree(folderId)).toHaveLength(2);
   await deleteFeeds(selected);
   expect(await db.feeds.toCollection().primaryKeys()).toEqual([ids[1]]);
+});
+
+it('deleteFolders 可批量删除多个空同级文件夹', async () => {
+  const a = await makeFolder('A', 0);
+  const b = await makeFolder('B', 1);
+  const c = await makeFolder('C', 2);
+
+  await deleteFolders([a, c]);
+
+  expect((await getAllFolders()).map(folder => folder.id)).toEqual([b]);
+});
+
+it('deleteFolders 批量删除父子文件夹时不受顺序影响，并上提未删子项', async () => {
+  for (const order of ['parent-first', 'child-first'] as const) {
+    await Promise.all([db.feeds.clear(), db.folders.clear()]);
+    const root = await makeFolder('root', 0);
+    const middle = await makeFolder('middle', 0, root);
+    const leaf = await makeFolder('leaf', 0, middle);
+    const survivingChild = await makeFolder('surviving', 1, leaf);
+    const feedId = await addFeed({
+      folderId: leaf,
+      title: 'Leaf Feed',
+      url: `https://example.test/${order}`,
+      lastFetchTime: 0,
+      lastFetchStatus: 'success',
+      updateInterval: 30,
+      unreadCount: 0,
+    });
+
+    await deleteFolders(order === 'parent-first' ? [middle, leaf] : [leaf, middle]);
+
+    expect((await getAllFolders()).map(folder => folder.id).sort()).toEqual([root, survivingChild].sort());
+    expect((await db.folders.get(survivingChild))?.parentId).toBe(root);
+    expect((await db.feeds.get(feedId))?.folderId).toBe(root);
+  }
 });

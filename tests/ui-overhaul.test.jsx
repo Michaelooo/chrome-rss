@@ -49,6 +49,7 @@ beforeEach(async () => {
   });
   await Promise.all([
     db.feeds.clear(),
+    db.folders.clear(),
     db.articles.clear(),
     db.articleDocuments.clear(),
     db.articleArtifacts.clear(),
@@ -1182,6 +1183,298 @@ it('refreshes only the feeds selected with Cmd and Shift in the sidebar', async 
     await act(async () => root.unmount());
     host.remove();
     useAppStore.getState().replaceFeeds([]);
+  }
+});
+
+it('applies feed context-menu actions to the whole existing multi-selection', async () => {
+  const { Sidebar } = await import('../src/components/layout/Sidebar');
+  const now = Date.now();
+  const feeds = ['One', 'Two'].map((title, index) => ({
+    id: title, title, url: `https://example.test/${index}`, sortOrder: index,
+    unreadCount: 1, lastFetchTime: now, updateInterval: 30, lastFetchStatus: 'success',
+    createdAt: now, updatedAt: now,
+  }));
+  await db.feeds.bulkPut(feeds);
+  useAppStore.getState().replaceFeeds(feeds);
+  await db.articles.bulkPut(feeds.map(feed => ({
+    id: `article-${feed.id}`, feedId: feed.id, title: feed.title,
+    link: `https://example.test/${feed.id}`, guid: feed.id, pubDate: now,
+    isRead: false, isStarred: false, createdAt: now,
+  })));
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const clickFeed = async (title, keys = {}) => {
+    const el = host.querySelector(`button[title="${title}"]`);
+    expect(el).toBeTruthy();
+    await act(async () => el.dispatchEvent(new MouseEvent('click', { bubbles: true, ...keys })));
+  };
+  const openMenu = async title => {
+    const el = host.querySelector(`button[title="${title}"]`);
+    await act(async () => el.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, clientX: 10, clientY: 10,
+    })));
+    expect(document.querySelector('[role="menu"]')).toBeTruthy();
+  };
+  const clickMenuItem = async label => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')]
+      .find(button => button.textContent === label);
+    expect(item).toBeTruthy();
+    await act(async () => item.click());
+  };
+
+  try {
+    await act(async () => root.render(<Sidebar />));
+    await clickFeed('One');
+    await clickFeed('Two', { metaKey: true });
+
+    await openMenu('Two');
+    const menuText = document.querySelector('[role="menu"]').textContent;
+    expect(menuText).toContain('sidebar.refreshSelectedFeeds');
+    expect(menuText).toContain('sidebar.markSelectedRead');
+    expect(menuText).toContain('sidebar.moveSelectedFeeds');
+    expect(menuText).toContain('sidebar.deleteSelectedItems');
+    expect(menuText).toContain('sidebar.clearSelection');
+    expect(menuText).not.toContain('sidebar.edit');
+
+    await clickMenuItem('sidebar.refreshSelectedFeeds');
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+      { type: 'UPDATE_FEEDS', feedIds: ['One', 'Two'] }, expect.any(Function)
+    );
+
+    await openMenu('Two');
+    await clickMenuItem('sidebar.markSelectedRead');
+    await vi.waitFor(async () => {
+      expect((await db.articles.get('article-One')).isRead).toBe(true);
+      expect((await db.articles.get('article-Two')).isRead).toBe(true);
+    });
+
+    await openMenu('Two');
+    await clickMenuItem('sidebar.moveSelectedFeeds');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('moveFeeds.title');
+    const cancelMove = [...document.querySelectorAll('button')]
+      .find(button => button.textContent === 'common.cancel');
+    await act(async () => cancelMove.click());
+
+    await openMenu('Two');
+    await clickMenuItem('sidebar.deleteSelectedItems');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('sidebar.confirmDeleteFeeds');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useAppStore.getState().replaceFeeds([]);
+  }
+});
+
+it('keeps the single-feed context-menu refresh path for an unselected feed', async () => {
+  const { Sidebar } = await import('../src/components/layout/Sidebar');
+  const feed = {
+    id: 'One', title: 'One', url: 'https://example.test/one', sortOrder: 0,
+    unreadCount: 0, lastFetchTime: Date.now(), updateInterval: 30, lastFetchStatus: 'success',
+  };
+  useAppStore.getState().replaceFeeds([feed]);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Sidebar />));
+    const button = host.querySelector('button[title="One"]');
+    await act(async () => button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+    const refresh = [...document.querySelectorAll('[role="menuitem"]')]
+      .find(item => item.textContent === 'sidebar.refreshFeed');
+    await act(async () => refresh.click());
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+      { type: 'UPDATE_FEED', feedId: 'One' }, expect.any(Function)
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useAppStore.getState().replaceFeeds([]);
+  }
+});
+
+it('selects contiguous empty folders with Shift and batch-deletes them from the folder context menu', async () => {
+  const { Sidebar } = await import('../src/components/layout/Sidebar');
+  const now = Date.now();
+  const folders = ['Empty1', 'Empty2', 'Empty3', 'Empty4'].map((name, order) => ({
+    id: name, name, order, isExpanded: true, createdAt: now, updatedAt: now,
+  }));
+  await db.folders.bulkPut(folders);
+  useAppStore.getState().replaceFolders(folders);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const getFolderButton = name => [...host.querySelectorAll('button')]
+    .find(button => button.textContent === name);
+  const clickFolder = async (name, keys = {}) => {
+    const button = getFolderButton(name);
+    expect(button).toBeTruthy();
+    await act(async () => button.dispatchEvent(new MouseEvent('click', { bubbles: true, ...keys })));
+  };
+  try {
+    await act(async () => root.render(<Sidebar />));
+    await clickFolder('Empty1');
+    await clickFolder('Empty3', { shiftKey: true });
+
+    expect(getFolderButton('Empty1').getAttribute('aria-pressed')).toBe('true');
+    expect(getFolderButton('Empty2').getAttribute('aria-pressed')).toBe('true');
+    expect(getFolderButton('Empty3').getAttribute('aria-pressed')).toBe('true');
+    expect(getFolderButton('Empty4').getAttribute('aria-pressed')).toBe('false');
+    expect(host.textContent).toContain('sidebar.selectedFoldersCount');
+    expect(host.querySelector('button[aria-label="sidebar.refreshSelected"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="sidebar.moveSelected"]')).toBeNull();
+
+    await act(async () => getFolderButton('Empty2').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, clientX: 12, clientY: 12,
+    })));
+    const menu = document.querySelector('[role="menu"]');
+    expect(menu).toBeTruthy();
+    expect(menu.textContent).toContain('sidebar.deleteSelectedItems');
+    expect(menu.textContent).toContain('sidebar.clearSelection');
+    expect(menu.textContent).not.toContain('sidebar.refreshSelectedFeeds');
+    expect(menu.textContent).not.toContain('sidebar.moveSelectedFeeds');
+
+    const deleteItem = [...document.querySelectorAll('[role="menuitem"]')]
+      .find(item => item.textContent === 'sidebar.deleteSelectedItems');
+    await act(async () => deleteItem.click());
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('sidebar.confirmDeleteFolders');
+    const confirmButton = [...dialog.querySelectorAll('button')]
+      .find(button => button.textContent === 'common.delete');
+    await act(async () => confirmButton.click());
+
+    await vi.waitFor(async () => {
+      expect(await db.folders.toCollection().primaryKeys()).toEqual(['Empty4']);
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useAppStore.getState().replaceFeeds([]);
+    useAppStore.getState().replaceFolders([]);
+  }
+});
+
+it('does not resurrect a Ctrl-deselected empty folder as anchor on the next Ctrl click', async () => {
+  const { Sidebar } = await import('../src/components/layout/Sidebar');
+  const now = Date.now();
+  const folders = ['Empty1', 'Empty2', 'Empty3'].map((name, order) => ({
+    id: name, name, order, isExpanded: true, createdAt: now, updatedAt: now,
+  }));
+  useAppStore.getState().replaceFolders(folders);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const getFolderButton = name => [...host.querySelectorAll('button')]
+    .find(button => button.textContent === name);
+  const clickFolder = async (name, keys = {}) => {
+    const button = getFolderButton(name);
+    expect(button).toBeTruthy();
+    await act(async () => button.dispatchEvent(new MouseEvent('click', { bubbles: true, ...keys })));
+  };
+  try {
+    await act(async () => root.render(<Sidebar />));
+    await clickFolder('Empty1');
+    await clickFolder('Empty2', { ctrlKey: true });
+    await clickFolder('Empty2', { ctrlKey: true });
+    await clickFolder('Empty1', { ctrlKey: true });
+    await clickFolder('Empty3', { ctrlKey: true });
+
+    expect(getFolderButton('Empty1').getAttribute('aria-pressed')).toBe('false');
+    expect(getFolderButton('Empty2').getAttribute('aria-pressed')).toBe('false');
+    expect(getFolderButton('Empty3').getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useAppStore.getState().replaceFolders([]);
+  }
+});
+
+it('supports mixed feed + empty folder deletion and multi-folder refresh/promote via context menu', async () => {
+  const { Sidebar } = await import('../src/components/layout/Sidebar');
+  const now = Date.now();
+  const folders = [
+    { id: 'f1', name: 'Folder1', order: 0, isExpanded: true, createdAt: now, updatedAt: now },
+    { id: 'f2', name: 'Folder2', order: 1, isExpanded: true, createdAt: now, updatedAt: now },
+    { id: 'empty', name: 'Empty', order: 2, isExpanded: true, createdAt: now, updatedAt: now },
+  ];
+  const feeds = [
+    { id: 's1', title: 'Sub1', url: 'https://example.test/s1', folderId: 'f1', sortOrder: 0, unreadCount: 0, lastFetchTime: now, updateInterval: 30, lastFetchStatus: 'success', createdAt: now, updatedAt: now },
+    { id: 's2', title: 'Sub2', url: 'https://example.test/s2', folderId: 'f2', sortOrder: 0, unreadCount: 0, lastFetchTime: now, updateInterval: 30, lastFetchStatus: 'success', createdAt: now, updatedAt: now },
+    { id: 'rootFeed', title: 'RootFeed', url: 'https://example.test/root', sortOrder: 1, unreadCount: 0, lastFetchTime: now, updateInterval: 30, lastFetchStatus: 'success', createdAt: now, updatedAt: now },
+  ];
+  await db.folders.bulkPut(folders);
+  await db.feeds.bulkPut(feeds);
+  useAppStore.getState().replaceFolders(folders);
+  useAppStore.getState().replaceFeeds(feeds);
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const getFolderButton = name => [...host.querySelectorAll('button')]
+    .find(button => button.textContent === name);
+  const clickFolder = async (name, keys = {}) => {
+    await act(async () => getFolderButton(name).dispatchEvent(new MouseEvent('click', { bubbles: true, ...keys })));
+  };
+  const openFolderMenu = async name => {
+    await act(async () => getFolderButton(name).dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, clientX: 16, clientY: 16,
+    })));
+  };
+  const clickMenuItem = async label => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')]
+      .find(button => button.textContent === label);
+    expect(item).toBeTruthy();
+    await act(async () => item.click());
+  };
+  const confirmDialog = async expectedText => {
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain(expectedText);
+    const confirmButton = [...dialog.querySelectorAll('button')]
+      .find(button => button.textContent === 'common.delete');
+    await act(async () => confirmButton.click());
+  };
+
+  try {
+    await act(async () => root.render(<Sidebar />));
+    // Multi-selected non-empty folders: refresh descendant feeds, then delete folders only (promoting feeds to root)
+    await clickFolder('Folder1');
+    await clickFolder('Folder2', { metaKey: true });
+    await openFolderMenu('Folder2');
+    await clickMenuItem('sidebar.refreshSelectedFeeds');
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+      { type: 'UPDATE_FEEDS', feedIds: ['s1', 's2'] }, expect.any(Function)
+    );
+
+    await openFolderMenu('Folder2');
+    await clickMenuItem('sidebar.deleteSelectedItems');
+    await confirmDialog('sidebar.confirmDeleteFolders');
+    await vi.waitFor(async () => {
+      expect(await db.folders.toCollection().primaryKeys()).toEqual(['empty']);
+      expect((await db.feeds.get('s1'))?.folderId).toBeUndefined();
+      expect((await db.feeds.get('s2'))?.folderId).toBeUndefined();
+    });
+
+    // Mixed selection: feed + empty folder deleted together via folder context menu
+    const rootFeedButton = host.querySelector('button[title="RootFeed"]');
+    await act(async () => rootFeedButton.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await clickFolder('Empty', { ctrlKey: true });
+    expect(host.textContent).toContain('sidebar.selectedMixedCount');
+
+    await openFolderMenu('Empty');
+    await clickMenuItem('sidebar.deleteSelectedItems');
+    await confirmDialog('sidebar.confirmDeleteMixed');
+    await vi.waitFor(async () => {
+      expect(await db.folders.toCollection().primaryKeys()).toEqual([]);
+      expect(await db.feeds.get('rootFeed')).toBeUndefined();
+      expect((await db.feeds.toCollection().primaryKeys()).sort()).toEqual(['s1', 's2']);
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useAppStore.getState().replaceFeeds([]);
+    useAppStore.getState().replaceFolders([]);
   }
 });
 
