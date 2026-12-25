@@ -210,3 +210,20 @@ it('keeps feed counts and the toolbar badge consistent after overlapping reads a
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps explicit names after refresh but prefers RSS titles to discovery hints', async () => {
+  await clearFeedData();
+  const fetcher = new FeedFetcher();
+  const fetch = vi.spyOn(fetcher, 'fetchFeed').mockResolvedValue(payload([]));
+  vi.spyOn(fetcher, 'getFeedFavicon').mockResolvedValue(undefined);
+  const named = await fetcher.subscribe(feed.url, undefined, { customTitle: 'Personal' });
+  const discovered = await fetcher.subscribe(feed.url + '/2', undefined, { title: 'Page title' });
+  expect((await db.feeds.get(discovered)).title).toBe('News');
+  fetch.mockResolvedValue({ ...payload([2]), title: 'Updated' });
+  for (const id of [named, discovered]) {
+    const result = await fetcher.updateFeedArticles(await db.feeds.get(id));
+    expect(result.success).toBe(true);
+  }
+  expect((await db.feeds.get(named)).title).toBe('Personal');
+  expect((await db.feeds.get(discovered)).title).toBe('Updated');
+});

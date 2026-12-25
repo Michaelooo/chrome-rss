@@ -1,3 +1,5 @@
+import { collectDescendantFolderIds } from '@/lib/utils/folder-tree';
+import { normalizeFeedUrlForCompare } from '@/lib/fetcher/feed-discovery';
 import Dexie, { Table, type Transaction } from 'dexie';
 import type {
   Feed,
@@ -223,13 +225,18 @@ export async function updateFeedSortOrders(
 }
 
 export async function deleteFeed(id: string): Promise<void> {
-  const articleIds = await db.articles.where('feedId').equals(id).primaryKeys();
+  return deleteFeeds([id]);
+}
+
+export async function deleteFeeds(ids: string[]): Promise<void> {
+  if (!ids.length) return;
   await db.transaction(
     'rw',
     [db.feeds, db.articles, db.articleDocuments, db.articleArtifacts, db.processingJobs],
     async () => {
-      await db.feeds.delete(id);
-      await db.articles.where('feedId').equals(id).delete();
+      const articleIds = await db.articles.where('feedId').anyOf(ids).primaryKeys();
+      await db.feeds.bulkDelete(ids);
+      await db.articles.where('feedId').anyOf(ids).delete();
       if (articleIds.length > 0) {
         await db.articleDocuments.where('articleId').anyOf(articleIds).delete();
         await db.articleArtifacts.where('articleId').anyOf(articleIds).delete();
@@ -240,7 +247,8 @@ export async function deleteFeed(id: string): Promise<void> {
 }
 
 export async function getFeedByUrl(url: string): Promise<Feed | undefined> {
-  return await db.feeds.where('url').equals(url).first();
+  const key = normalizeFeedUrlForCompare(url);
+  return db.feeds.filter(feed => normalizeFeedUrlForCompare(feed.url) === key).first();
 }
 
 export async function getAllFeeds(): Promise<Feed[]> {
@@ -252,6 +260,13 @@ export async function getFeedsByFolder(folderId?: string): Promise<Feed[]> {
     return db.feeds.filter(feed => feed.folderId == null).toArray();
   }
   return await db.feeds.where('folderId').equals(folderId).toArray();
+}
+
+/** 返回某文件夹及其所有子孙文件夹里的订阅源。 */
+export async function getFeedsByFolderTree(folderId: string): Promise<Feed[]> {
+  const folders = await db.folders.toArray();
+  const ids = collectDescendantFolderIds(folders, folderId);
+  return db.feeds.where('folderId').anyOf([...ids]).toArray();
 }
 
 // Article operations
@@ -464,7 +479,7 @@ async function resolveScopeFeedIds(scope: ArticleQueryScope): Promise<string[] |
   if (scope.feedId) return [scope.feedId];
   if (scope.feedIds) return scope.feedIds;
   if (scope.folderId) {
-    const feeds = await getFeedsByFolder(scope.folderId);
+    const feeds = await getFeedsByFolderTree(scope.folderId);
     return feeds.map(feed => feed.id);
   }
   return undefined;
@@ -583,6 +598,27 @@ export async function queryArticles(
 
 export async function getStarredCount(): Promise<number> {
   return db.articles.orderBy('starredAt').count();
+}
+
+/**
+ * 每个订阅源最新一篇文章的发布时间。
+ *
+ * 用 [feedId+pubDate] 复合索引逐个源取最后一条，而不是把全部文章读进内存
+ * 再分组 —— 库里有几十万篇文章时，后者会直接把标签页卡死。
+ */
+export async function getLatestArticleTimes(): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  const feedIds = await db.feeds.toCollection().primaryKeys();
+
+  for (const feedId of feedIds) {
+    const latest = await db.articles
+      .where('[feedId+pubDate]')
+      .between([feedId, Dexie.minKey], [feedId, Dexie.maxKey])
+      .last();
+    if (latest) result.set(feedId, latest.pubDate);
+  }
+
+  return result;
 }
 
 export async function getTodayCount(): Promise<number> {
@@ -821,13 +857,16 @@ export async function reconcileUnreadCountsOnce(): Promise<boolean> {
 export async function addFolder(folder: Omit<Folder, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {
   const now = Date.now();
   const id = crypto.randomUUID();
-  const maxOrder = await db.folders
-    .filter(f => f.parentId == null || f.parentId === undefined)
-    .count();
+  // 同级末尾序号：嵌套文件夹必须按父级分别统计
+  const siblings = await db.folders
+    .filter(f => (f.parentId ?? undefined) === (folder.parentId ?? undefined))
+    .toArray();
+  const nextOrder = siblings.reduce((next, f) => Math.max(next, f.order + 1), 0);
   await db.folders.add({
     ...folder,
-    parentId: undefined,
-    order: folder.order ?? maxOrder,
+    // 保留调用方传入的 parentId，否则嵌套文件夹会被压平到顶层
+    parentId: folder.parentId ?? undefined,
+    order: Math.max(folder.order ?? 0, nextOrder),
     isExpanded: folder.isExpanded ?? true,
     id,
     createdAt: now,
@@ -837,52 +876,89 @@ export async function addFolder(folder: Omit<Folder, 'id' | 'createdAt' | 'updat
 }
 
 export async function updateFolder(id: string, updates: Partial<Folder>): Promise<void> {
-  await db.folders.update(id, {
-    ...updates,
-    updatedAt: Date.now(),
+  await db.transaction('rw', db.folders, async () => {
+    if ('parentId' in updates && (await db.folders.get(id))?.parentId !== updates.parentId) {
+      await moveFolder(id, updates.parentId, 'inside');
+    }
+    await db.folders.update(id, { ...updates, updatedAt: Date.now() });
+  });
+}
+
+export async function moveFolder(
+  id: string,
+  targetId: string | undefined,
+  position: 'before' | 'inside' | 'after'
+): Promise<void> {
+  await db.transaction('rw', db.folders, async () => {
+    const folders = await getAllFolders();
+    const target = folders.find(folder => folder.id === targetId);
+    if (id === targetId) return;
+    if ((targetId && !target) || !folders.some(folder => folder.id === id)) {
+      throw new Error('Folder not found');
+    }
+    const parentId = position === 'inside' ? targetId : target?.parentId ?? undefined;
+    if (parentId && collectDescendantFolderIds(folders, id).has(parentId)) {
+      throw new Error('Cannot move a folder into its own subtree');
+    }
+    const siblings = folders
+      .filter(folder => folder.id !== id && (folder.parentId ?? undefined) === parentId)
+      .map(folder => folder.id);
+    const index = target && position !== 'inside'
+      ? siblings.indexOf(target.id) + (position === 'after' ? 1 : 0)
+      : siblings.length;
+    siblings.splice(index, 0, id);
+    await db.folders.update(id, { parentId });
+    await reorderFolders(siblings);
+  });
+}
+
+export async function deleteFolders(ids: string[]): Promise<void> {
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length === 0) return;
+  await db.transaction('rw', db.folders, db.feeds, async () => {
+    for (const id of uniqueIds) {
+      const folder = await db.folders.get(id);
+      if (!folder) continue;
+      const nextParentId = folder.parentId === id ? undefined : folder.parentId;
+      await db.folders.where('parentId').equals(id).modify({ parentId: nextParentId });
+      await db.feeds.where('folderId').equals(id).modify({ folderId: nextParentId });
+      await db.folders.delete(id);
+    }
   });
 }
 
 export async function deleteFolder(id: string): Promise<void> {
-  await db.folders.delete(id);
-  // Move feeds in this folder to root
-  await db.feeds.where('folderId').equals(id).modify({ folderId: undefined });
+  return deleteFolders([id]);
+}
+
+/** Returns every folder, including nested ones, ordered by order. */
+export async function getAllFolders(): Promise<Folder[]> {
+  const all = await db.folders.toArray();
+  return all.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 
 /** Returns only root folders (parentId undefined), ordered by order. */
 export async function getRootFolders(): Promise<Folder[]> {
-  const all = await db.folders.toArray();
-  return all
-    .filter(f => f.parentId == null || f.parentId === undefined)
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const all = await getAllFolders();
+  return all.filter(f => f.parentId == null);
 }
 
-/** Moves a feed to a folder (or root when folderId is undefined), recalculates sortOrder. */
 export async function moveFeedToFolder(
-  feedId: string,
+  feedId: string | string[],
   folderId?: string
 ): Promise<void> {
-  const feed = await db.feeds.get(feedId);
-  if (!feed) return;
-
-  await db.feeds.update(feedId, {
-    folderId: folderId ?? undefined,
-    updatedAt: Date.now(),
+  const ids = typeof feedId === 'string' ? [feedId] : feedId;
+  if (!ids.length) return;
+  await db.transaction('rw', db.feeds, db.folders, async () => {
+    if (folderId && !(await db.folders.get(folderId))) throw new Error('Folder not found');
+    await db.feeds.where('id').anyOf(ids).modify({ folderId, updatedAt: Date.now() });
+    const target = await getFeedsByFolder(folderId);
+    target.sort((a, b) => (a.sortOrder ?? a.createdAt) - (b.sortOrder ?? b.createdAt));
+    await updateFeedSortOrders(target.map((f, i) => ({ id: f.id, sortOrder: i + 1 })));
   });
-
-  const feedsInTarget = await getFeedsByFolder(folderId);
-  const sorted = [...feedsInTarget].sort(
-    (a, b) => (a.sortOrder ?? a.createdAt) - (b.sortOrder ?? b.createdAt)
-  );
-
-  const updates = sorted.map((f, i) => ({
-    id: f.id,
-    sortOrder: i + 1,
-  }));
-  await updateFeedSortOrders(updates);
 }
 
-/** Reorders root folders by the given id array. */
+/** Reorders sibling folders by the given id array. */
 export async function reorderFolders(orderedIds: string[]): Promise<void> {
   await db.transaction('rw', db.folders, async () => {
     for (let i = 0; i < orderedIds.length; i++) {
