@@ -1076,7 +1076,7 @@ export const Sidebar: React.FC = () => {
       </div>
 
       <div className="w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden editorial-scroll">
-        <div className="w-full space-y-4 p-2">
+        <div className="flex min-h-full w-full flex-col space-y-4 p-2">
           <nav className="space-y-0.5" aria-label="Smart views">
             <button type="button" onClick={() => selectSmartView('all')} className={navItemClass(isAllItemsSelected)}>
               <Rss className="w-4 h-4 flex-shrink-0 opacity-80" />
@@ -1130,22 +1130,6 @@ export const Sidebar: React.FC = () => {
           <div className="border-t border-hairline pt-3 space-y-1">
             {folderTree.map(node => renderFolder(node))}
 
-            {dragging && (
-              <div
-                onDragOver={e => handleDragOver(e, { type: 'root' })}
-                onDragLeave={handleDragLeave}
-                onDrop={e => handleDrop(e, { type: 'root' })}
-                className={cn(
-                  'rounded-lg border border-dashed py-2 px-2.5 text-xs text-ink-muted text-center transition-colors',
-                  dropTarget?.type === 'root'
-                    ? 'border-editorial-accent bg-editorial-accent-soft text-editorial-accent'
-                    : 'border-hairline-strong'
-                )}
-              >
-                {t('sidebar.dropToUncategorized')}
-              </div>
-            )}
-
             {rootFeeds.length > 0 && folders.length > 0 && (
               <div className="px-2.5 pt-2 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                 {t('sidebar.uncategorized')}
@@ -1156,6 +1140,24 @@ export const Sidebar: React.FC = () => {
               {rootFeeds.map(feed => renderFeedItem(feed))}
             </div>
           </div>
+
+          {/* 底部空白投放区：视觉沿用新版样式，判定范围仍占满列表下方剩余空间 */}
+          {dragging && (
+            <div
+              data-root-drop-zone="true"
+              onDragOver={e => handleDragOver(e, { type: 'root' })}
+              onDragLeave={handleDragLeave}
+              onDrop={e => handleDrop(e, { type: 'root' })}
+              className={cn(
+                'mt-1 flex min-h-[48px] flex-1 items-center justify-center rounded-lg border border-dashed px-2.5 py-2 text-xs transition-colors',
+                dropTarget?.type === 'root'
+                  ? 'border-editorial-accent bg-editorial-accent-soft text-editorial-accent'
+                  : 'border-hairline-strong text-ink-muted'
+              )}
+            >
+              {t('sidebar.dropToUncategorized')}
+            </div>
+          )}
         </div>
       </div>
 

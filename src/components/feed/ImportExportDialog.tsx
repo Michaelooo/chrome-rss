@@ -125,6 +125,9 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
     }
 
     const known = new Set((await getAllFeeds()).map(feed => normalizeFeedUrlForCompare(feed.url)));
+    // 以导入开始时刻为基准，按 OPML 文档顺序递增，保证导入顺序与导出顺序一致，
+    // 同时排在已有订阅源之后，不打断现有排序。
+    const importBaseOrder = Date.now();
     let imported = 0;
     let skipped = 0;
     let failed = 0;
@@ -147,7 +150,13 @@ export const ImportExportDialog: React.FC<ImportExportDialogProps> = ({
               skipped += 1;
             } else {
               known.add(key);
-              await feedFetcher.subscribe(url, folderId, entry);
+              await feedFetcher.subscribe(url, folderId, {
+                title: entry.title,
+                customTitle:
+                  entry.title && entry.title !== entry.xmlUrl ? entry.title : undefined,
+                htmlUrl: entry.htmlUrl,
+                sortOrder: importBaseOrder + index,
+              });
               imported += 1;
             }
           } catch (error) {
