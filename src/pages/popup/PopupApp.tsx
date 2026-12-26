@@ -595,14 +595,6 @@ export const PopupApp: React.FC = () => {
                   >
                     {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
-                  <button
-                    type="button"
-                    aria-label={article.isStarred ? t('popup.unstar') : t('popup.star')}
-                    onClick={() => void handleToggleStar(article)}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-surface-elevated hover:text-amber-500"
-                  >
-                    <Star className={cn('h-3.5 w-3.5', article.isStarred && 'fill-amber-500 text-amber-500')} />
-                  </button>
                   {!article.isRead && (
                     <button
                       type="button"
@@ -613,6 +605,14 @@ export const PopupApp: React.FC = () => {
                       <Check className="h-3.5 w-3.5" />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    aria-label={article.isStarred ? t('popup.unstar') : t('popup.star')}
+                    onClick={() => void handleToggleStar(article)}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-surface-elevated hover:text-amber-500"
+                  >
+                    <Star className={cn('h-3.5 w-3.5', article.isStarred && 'fill-amber-500 text-amber-500')} />
+                  </button>
                   {article.link && (
                     <button
                       type="button"
