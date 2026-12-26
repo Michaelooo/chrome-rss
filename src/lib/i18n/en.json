@@ -74,6 +74,8 @@
     "defaultArticleFilterAll": "Show all",
     "defaultArticleFilterUnread": "Show unread only",
     "defaultArticleFilterDesc": "The default article filter mode when opening or refreshing the page.",
+    "resetDefaults": "Reset to defaults",
+    "confirmResetDefaults": "Reset all settings to their default values? Feeds and articles will not be deleted.",
     "articleTitleLines": "Title lines in list",
     "articleTitleLinesDesc": "Maximum lines to display for each article title in the list.",
     "articleExcerptLines": "Excerpt lines in list",

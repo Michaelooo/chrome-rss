@@ -190,6 +190,21 @@ export async function initializeSettings(): Promise<void> {
   }
 }
 
+/** 将所有设置恢复为默认值，返回恢复后的设置 */
+export async function resetSettings(): Promise<Settings> {
+  const defaults = normalizeSettings({});
+  const existing = await db.settings.toArray();
+  if (existing.length > 0) {
+    await db.settings.put({
+      ...defaults,
+      id: (existing[0] as Settings & { id: number }).id,
+    } as Settings & { id: number });
+  } else {
+    await db.settings.add(defaults);
+  }
+  return defaults;
+}
+
 // Feed operations
 export async function addFeed(feed: Omit<Feed, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {
   const now = Date.now();

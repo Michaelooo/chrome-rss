@@ -74,6 +74,8 @@
     "defaultArticleFilterAll": "显示全部",
     "defaultArticleFilterUnread": "仅显示未读",
     "defaultArticleFilterDesc": "进入或刷新页面时，默认的文章筛选模式。",
+    "resetDefaults": "恢复默认设置",
+    "confirmResetDefaults": "确定将所有设置恢复为默认值吗？此操作不会删除订阅源和文章。",
     "articleTitleLines": "列表标题显示行数",
     "articleTitleLinesDesc": "文章列表中每条标题最多显示的行数。",
     "articleExcerptLines": "列表正文显示行数",
