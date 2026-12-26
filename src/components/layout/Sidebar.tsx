@@ -130,11 +130,10 @@ export const Sidebar: React.FC = () => {
     new Map()
   );
   const [dragging, setDragging] = useState<DragPayload | null>(null);
-  const [dropTarget, setDropTarget] = useState<{
-    type: 'folder' | 'root'; id?: string; position?: FolderDropPosition;
-  } | null>(
-    null
-  );
+  // 拖拽高亮直接写 DOM 样式，避免每个 dragover 都触发整个侧栏重渲染
+  const dragHighlightRef = useRef<HTMLElement | null>(null);
+  const folderDragRectRef = useRef<{ id: string; top: number; height: number } | null>(null);
+  const lastFeedDragTargetRef = useRef<string | null>(null);
   const [starredCount, setStarredCount] = useState<number>(0);
   const [todayCount, setTodayCount] = useState<number>(0);
   const [todayDigestMeta, setTodayDigestMeta] = useState<{
@@ -707,7 +706,44 @@ export const Sidebar: React.FC = () => {
     e.dataTransfer.setData('application/json', JSON.stringify(payload));
     e.dataTransfer.setData('text/plain', payload.id);
     droppedRef.current = false;
+    clearDragHighlight();
+    folderDragRectRef.current = null;
+    lastFeedDragTargetRef.current = null;
     setDragging(payload);
+  };
+
+  const clearDragHighlight = () => {
+    const element = dragHighlightRef.current;
+    if (!element) return;
+    element.style.boxShadow = '';
+    element.style.backgroundColor = '';
+    element.style.color = '';
+    element.style.borderColor = '';
+    dragHighlightRef.current = null;
+  };
+
+  const highlightDragTarget = (
+    element: HTMLElement,
+    kind: 'folder' | 'root',
+    position?: FolderDropPosition
+  ) => {
+    if (dragHighlightRef.current !== element) clearDragHighlight();
+    dragHighlightRef.current = element;
+    if (kind === 'root') {
+      element.style.boxShadow = 'inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent)';
+      element.style.backgroundColor = 'var(--accent-soft)';
+      element.style.color = 'var(--accent)';
+      element.style.borderColor = 'var(--accent)';
+      return;
+    }
+    if (position === 'before') {
+      element.style.boxShadow = 'inset 0 2px 0 var(--accent)';
+    } else if (position === 'after') {
+      element.style.boxShadow = 'inset 0 -2px 0 var(--accent)';
+    } else {
+      element.style.boxShadow = 'inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent)';
+      element.style.backgroundColor = 'var(--accent-soft)';
+    }
   };
 
   const handleDragOver = (e: React.DragEvent, target: { type: 'folder' | 'root' | 'feed'; id?: string }) => {
@@ -717,19 +753,32 @@ export const Sidebar: React.FC = () => {
 
     if (dragging.type === 'folder') {
       if (target.type === 'folder' && target.id) {
-        setDropTarget({ type: 'folder', id: target.id, position: folderDropPosition(e) });
+        let rect = folderDragRectRef.current;
+        if (!rect || rect.id !== target.id) {
+          const bounds = e.currentTarget.getBoundingClientRect();
+          rect = { id: target.id, top: bounds.top, height: bounds.height };
+          folderDragRectRef.current = rect;
+        }
+        const offset = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+        const position: FolderDropPosition =
+          offset < 0.25 ? 'before' : offset > 0.75 ? 'after' : 'inside';
+        highlightDragTarget(e.currentTarget as HTMLElement, 'folder', position);
       } else if (target.type === 'root') {
-        setDropTarget({ type: 'root' });
+        highlightDragTarget(e.currentTarget as HTMLElement, 'root');
       }
       return;
     }
 
     if (target.type === 'folder' && target.id) {
-      setDropTarget({ type: 'folder', id: target.id });
+      highlightDragTarget(e.currentTarget as HTMLElement, 'folder');
     } else if (target.type === 'root') {
-      setDropTarget({ type: 'root' });
+      highlightDragTarget(e.currentTarget as HTMLElement, 'root');
     } else if (target.type === 'feed' && target.id && dragging.id !== target.id) {
-      setDropTarget(null);
+      clearDragHighlight();
+      // 多选拖拽不支持在列表内重排（与旧版行为一致），避免大量源互相反复排序
+      if (dragging.feedIds && dragging.feedIds.length > 1) return;
+      if (lastFeedDragTargetRef.current === target.id) return;
+      lastFeedDragTargetRef.current = target.id;
       const sourceFeed = feeds.find(f => f.id === dragging.id);
       const targetFeed = feeds.find(f => f.id === target.id);
       if (!sourceFeed || !targetFeed) return;
@@ -738,7 +787,7 @@ export const Sidebar: React.FC = () => {
         const list = orderedFeedsByFolder.get(sourceFeed.folderId ?? 'root') ?? [];
         const srcIdx = list.findIndex(f => f.id === dragging.id);
         const tgtIdx = list.findIndex(f => f.id === target.id);
-        if (srcIdx === -1 || tgtIdx === -1) return;
+        if (srcIdx === -1 || tgtIdx === -1 || srcIdx === tgtIdx) return;
         const next = [...list];
         const [moved] = next.splice(srcIdx, 1);
         next.splice(tgtIdx, 0, moved);
@@ -748,12 +797,16 @@ export const Sidebar: React.FC = () => {
     }
   };
 
-  const handleDragLeave = () => setDropTarget(null);
+  const handleDragLeave = (e: React.DragEvent) => {
+    const next = e.relatedTarget;
+    if (next instanceof Node && (e.currentTarget as HTMLElement).contains(next)) return;
+    clearDragHighlight();
+  };
 
   const handleDrop = async (e: React.DragEvent, target: { type: 'folder' | 'root'; id?: string }) => {
     e.preventDefault();
     e.stopPropagation();
-    setDropTarget(null);
+    clearDragHighlight();
     const payload = dragging;
     droppedRef.current = payload?.type === 'feed';
     if (!payload) return;
@@ -779,6 +832,9 @@ export const Sidebar: React.FC = () => {
   };
 
   const handleDragEnd = async () => {
+    clearDragHighlight();
+    folderDragRectRef.current = null;
+    lastFeedDragTargetRef.current = null;
     if (droppedRef.current) {
       droppedRef.current = false;
       setDragging(null);
@@ -905,7 +961,6 @@ export const Sidebar: React.FC = () => {
     const isBatchContext = isMultiSelected && totalSelectedItems > 1;
     const isExpanded = folder.isExpanded ?? true;
     const isSelected = uiState.selectedFolderId === folder.id && !uiState.specialView;
-    const isDropTarget = dropTarget?.type === 'folder' && dropTarget.id === folder.id;
     const indentStyle = depth > 0
       ? { marginLeft: 14, width: 'calc(100% - 14px)' }
       : undefined;
@@ -960,12 +1015,7 @@ export const Sidebar: React.FC = () => {
                 ? 'bg-editorial-accent-soft text-editorial-accent font-medium'
                 : 'text-ink-primary hover:bg-surface-hover',
               isMultiSelected &&
-                'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50',
-              isDropTarget && (dropTarget.position === 'before'
-                ? 'shadow-[inset_0_2px_var(--accent)]'
-                : dropTarget.position === 'after'
-                  ? 'shadow-[inset_0_-2px_var(--accent)]'
-                  : 'ring-2 ring-editorial-accent/60')
+                'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50'
             )}
           >
             <button
@@ -1150,9 +1200,7 @@ export const Sidebar: React.FC = () => {
               onDrop={e => handleDrop(e, { type: 'root' })}
               className={cn(
                 'mt-1 flex min-h-[48px] flex-1 items-center justify-center rounded-lg border border-dashed px-2.5 py-2 text-xs transition-colors',
-                dropTarget?.type === 'root'
-                  ? 'border-editorial-accent bg-editorial-accent-soft text-editorial-accent'
-                  : 'border-hairline-strong text-ink-muted'
+                'border-hairline-strong text-ink-muted'
               )}
             >
               {t('sidebar.dropToUncategorized')}
