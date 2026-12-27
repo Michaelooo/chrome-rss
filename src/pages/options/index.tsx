@@ -2,7 +2,7 @@ import { useTheme } from '@/lib/use-theme';
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
-import { getSettings, updateSettings } from '@/lib/storage/db';
+import { getSettings, resetSettings, updateSettings } from '@/lib/storage/db';
 import type { AIProviderSettings, Settings } from '@/types';
 import type { AIBenchmarkCaseResponse, AIBenchmarkCaseResult, AIBenchmarkTask } from '@/types/messages';
 import { median, SUMMARY_BENCHMARK_SAMPLES, TRANSLATION_BENCHMARK_SAMPLES } from '@/lib/ai/benchmark';
@@ -234,6 +234,21 @@ const Options: React.FC = () => {
     await updateSettings(settings);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
+  };
+
+  const handleResetDefaults = async () => {
+    if (!window.confirm(t('settings.confirmResetDefaults'))) return;
+    setSaveError(null);
+    try {
+      const defaults = await resetSettings();
+      setSettings(defaults);
+      i18n.changeLanguage(defaults.language);
+      setStoredLanguage(defaults.language);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : '恢复默认设置失败');
+    }
   };
 
   if (!settings) {
@@ -1098,7 +1113,14 @@ const Options: React.FC = () => {
               {saveError && (
                 <p className="mb-3 text-sm text-red-600 dark:text-red-400">{saveError}</p>
               )}
-              <div className="flex justify-end">
+              <div className="flex flex-col-reverse justify-end gap-2 sm:flex-row">
+                <Button
+                  variant="outline"
+                  onClick={() => void handleResetDefaults()}
+                  className="w-full sm:w-auto"
+                >
+                  {t('settings.resetDefaults')}
+                </Button>
                 <Button onClick={handleSave} className="w-full sm:w-auto sm:min-w-40">
                   {saved ? t('common.saved') : t('common.save')}
                 </Button>

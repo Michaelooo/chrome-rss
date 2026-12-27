@@ -13,11 +13,13 @@ import {
   Pencil,
   Filter,
   Mail,
+  MailOpen,
   CalendarDays,
   RefreshCw,
   CheckCheck,
   History,
   X,
+  Undo2,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ContextMenu, type ContextMenuItem } from '@/components/ui/ContextMenu';
@@ -105,6 +107,124 @@ function CountBadge({ count, active = false }: { count: number; active?: boolean
   );
 }
 
+function UnreadActionBadge({
+  count,
+  active = false,
+  onMarkAllRead,
+  onMarkAllUnread,
+}: {
+  count: number;
+  active?: boolean;
+  onMarkAllRead: () => Promise<(() => Promise<void>) | undefined>;
+  onMarkAllUnread: () => Promise<(() => Promise<void>) | undefined>;
+}) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [undo, setUndo] = useState<(() => Promise<void>) | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  const run = async (action: () => Promise<(() => Promise<void>) | undefined>) => {
+    if (busy || undo) return;
+    setBusy(true);
+    try {
+      const undoAction = await action();
+      if (!undoAction) return;
+      setUndo(() => undoAction);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        setUndo(null);
+        timerRef.current = null;
+      }, 3000);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUndo = async () => {
+    const action = undo;
+    setUndo(null);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (action) await action();
+  };
+
+  return (
+    <span className="group/unread relative flex h-6 w-6 flex-shrink-0 items-center justify-center">
+      {undo ? (
+        <button
+          type="button"
+          onClick={event => {
+            event.stopPropagation();
+            void handleUndo();
+          }}
+          title={t('common.undo')}
+          aria-label={t('common.undo')}
+          className="absolute inset-0 flex items-center justify-center rounded-full text-editorial-accent transition-colors hover:bg-surface-hover"
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            className="undo-countdown-ring pointer-events-none absolute inset-0 h-6 w-6 -rotate-90"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              pathLength={100}
+              strokeDasharray="100"
+              strokeDashoffset="0"
+            />
+          </svg>
+          <Undo2 className="relative h-4 w-4" />
+        </button>
+      ) : count > 0 ? (
+        <>
+          <span className="group-hover/unread:hidden">
+            <CountBadge count={count} active={active} />
+          </span>
+          <button
+            type="button"
+            onClick={event => {
+              event.stopPropagation();
+              void run(onMarkAllRead);
+            }}
+            disabled={busy}
+            title={t('sidebar.markAllRead')}
+            aria-label={t('sidebar.markAllRead')}
+            className="absolute inset-0 flex items-center justify-center rounded-full opacity-0 transition-opacity group-hover/unread:opacity-100 pointer-events-none group-hover/unread:pointer-events-auto disabled:opacity-50"
+          >
+            <Mail className="h-4 w-4 text-editorial-accent" />
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={event => {
+            event.stopPropagation();
+            void run(onMarkAllUnread);
+          }}
+          disabled={busy}
+          title={t('sidebar.markAllUnread')}
+          aria-label={t('sidebar.markAllUnread')}
+          className="absolute inset-0 flex items-center justify-center rounded-full opacity-0 transition-opacity group-hover/unread:opacity-100 pointer-events-none group-hover/unread:pointer-events-auto disabled:opacity-50"
+        >
+          <MailOpen className="h-4 w-4 text-ink-muted" />
+        </button>
+      )}
+    </span>
+  );
+}
+
 export const Sidebar: React.FC = () => {
   const { t } = useTranslation();
   const {
@@ -130,11 +250,10 @@ export const Sidebar: React.FC = () => {
     new Map()
   );
   const [dragging, setDragging] = useState<DragPayload | null>(null);
-  const [dropTarget, setDropTarget] = useState<{
-    type: 'folder' | 'root'; id?: string; position?: FolderDropPosition;
-  } | null>(
-    null
-  );
+  // 拖拽高亮直接写 DOM 样式，避免每个 dragover 都触发整个侧栏重渲染
+  const dragHighlightRef = useRef<HTMLElement | null>(null);
+  const folderDragRectRef = useRef<{ id: string; top: number; height: number } | null>(null);
+  const lastFeedDragTargetRef = useRef<string | null>(null);
   const [starredCount, setStarredCount] = useState<number>(0);
   const [todayCount, setTodayCount] = useState<number>(0);
   const [todayDigestMeta, setTodayDigestMeta] = useState<{
@@ -645,32 +764,59 @@ export const Sidebar: React.FC = () => {
     return items;
   };
 
-  const handleMarkScopeRead = async (scope: { feedId?: string; feedIds?: string[]; folderId?: string }) => {
+  const applyScopeReadStatus = async (
+    scope: { feedId?: string; feedIds?: string[]; folderId?: string },
+    isRead = true
+  ): Promise<{ undo: () => Promise<void>; changedCount: number } | undefined> => {
     const { changedIds, feedUnreadCounts } = await markScopeArticlesReadStatus(
       { ...scope, filterBy: 'all' },
-      true
+      isRead
     );
-    if (changedIds.length === 0) return;
+    if (changedIds.length === 0) return undefined;
 
     feedUnreadCounts.forEach((count, feedId) => updateFeedLocal(feedId, { unreadCount: count }));
     await updateUnreadBadge();
     window.dispatchEvent(new CustomEvent('chrome-rss-reload-list'));
 
+    return {
+      changedCount: changedIds.length,
+      undo: async () => {
+        const restored = await restoreArticlesReadStatus(changedIds, !isRead);
+        restored.forEach((count, feedId) => updateFeedLocal(feedId, { unreadCount: count }));
+        await updateUnreadBadge();
+        window.dispatchEvent(new CustomEvent('chrome-rss-reload-list'));
+      },
+    };
+  };
+
+  const handleMarkScopeRead = async (
+    scope: { feedId?: string; feedIds?: string[]; folderId?: string },
+    isRead = true
+  ) => {
+    const result = await applyScopeReadStatus(scope, isRead);
+    if (!result) return;
+
     showToast({
-      title: t('articleList.markedReadToast', { count: changedIds.length }),
+      title: isRead
+        ? t('articleList.markedReadToast', { count: result.changedCount })
+        : t('articleList.markedUnreadToast', { count: result.changedCount }),
       variant: 'success',
+      duration: 3000,
       action: {
         label: t('common.undo'),
+        icon: <Undo2 className="h-3.5 w-3.5" />,
         onClick: async () => {
-          const restored = await restoreArticlesReadStatus(changedIds, false);
-          restored.forEach((count, feedId) => updateFeedLocal(feedId, { unreadCount: count }));
-          await updateUnreadBadge();
-          window.dispatchEvent(new CustomEvent('chrome-rss-reload-list'));
+          await result.undo();
           showToast({ title: t('articleList.restoredToast') });
         },
       },
     });
   };
+
+  const markScopeForBadge = async (
+    scope: { feedId?: string; feedIds?: string[]; folderId?: string },
+    isRead = true
+  ) => (await applyScopeReadStatus(scope, isRead))?.undo;
 
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
@@ -707,7 +853,44 @@ export const Sidebar: React.FC = () => {
     e.dataTransfer.setData('application/json', JSON.stringify(payload));
     e.dataTransfer.setData('text/plain', payload.id);
     droppedRef.current = false;
+    clearDragHighlight();
+    folderDragRectRef.current = null;
+    lastFeedDragTargetRef.current = null;
     setDragging(payload);
+  };
+
+  const clearDragHighlight = () => {
+    const element = dragHighlightRef.current;
+    if (!element) return;
+    element.style.boxShadow = '';
+    element.style.backgroundColor = '';
+    element.style.color = '';
+    element.style.borderColor = '';
+    dragHighlightRef.current = null;
+  };
+
+  const highlightDragTarget = (
+    element: HTMLElement,
+    kind: 'folder' | 'root',
+    position?: FolderDropPosition
+  ) => {
+    if (dragHighlightRef.current !== element) clearDragHighlight();
+    dragHighlightRef.current = element;
+    if (kind === 'root') {
+      element.style.boxShadow = 'inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent)';
+      element.style.backgroundColor = 'var(--accent-soft)';
+      element.style.color = 'var(--accent)';
+      element.style.borderColor = 'var(--accent)';
+      return;
+    }
+    if (position === 'before') {
+      element.style.boxShadow = 'inset 0 2px 0 var(--accent)';
+    } else if (position === 'after') {
+      element.style.boxShadow = 'inset 0 -2px 0 var(--accent)';
+    } else {
+      element.style.boxShadow = 'inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent)';
+      element.style.backgroundColor = 'var(--accent-soft)';
+    }
   };
 
   const handleDragOver = (e: React.DragEvent, target: { type: 'folder' | 'root' | 'feed'; id?: string }) => {
@@ -717,19 +900,32 @@ export const Sidebar: React.FC = () => {
 
     if (dragging.type === 'folder') {
       if (target.type === 'folder' && target.id) {
-        setDropTarget({ type: 'folder', id: target.id, position: folderDropPosition(e) });
+        let rect = folderDragRectRef.current;
+        if (!rect || rect.id !== target.id) {
+          const bounds = e.currentTarget.getBoundingClientRect();
+          rect = { id: target.id, top: bounds.top, height: bounds.height };
+          folderDragRectRef.current = rect;
+        }
+        const offset = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+        const position: FolderDropPosition =
+          offset < 0.25 ? 'before' : offset > 0.75 ? 'after' : 'inside';
+        highlightDragTarget(e.currentTarget as HTMLElement, 'folder', position);
       } else if (target.type === 'root') {
-        setDropTarget({ type: 'root' });
+        highlightDragTarget(e.currentTarget as HTMLElement, 'root');
       }
       return;
     }
 
     if (target.type === 'folder' && target.id) {
-      setDropTarget({ type: 'folder', id: target.id });
+      highlightDragTarget(e.currentTarget as HTMLElement, 'folder');
     } else if (target.type === 'root') {
-      setDropTarget({ type: 'root' });
+      highlightDragTarget(e.currentTarget as HTMLElement, 'root');
     } else if (target.type === 'feed' && target.id && dragging.id !== target.id) {
-      setDropTarget(null);
+      clearDragHighlight();
+      // 多选拖拽不支持在列表内重排（与旧版行为一致），避免大量源互相反复排序
+      if (dragging.feedIds && dragging.feedIds.length > 1) return;
+      if (lastFeedDragTargetRef.current === target.id) return;
+      lastFeedDragTargetRef.current = target.id;
       const sourceFeed = feeds.find(f => f.id === dragging.id);
       const targetFeed = feeds.find(f => f.id === target.id);
       if (!sourceFeed || !targetFeed) return;
@@ -738,7 +934,7 @@ export const Sidebar: React.FC = () => {
         const list = orderedFeedsByFolder.get(sourceFeed.folderId ?? 'root') ?? [];
         const srcIdx = list.findIndex(f => f.id === dragging.id);
         const tgtIdx = list.findIndex(f => f.id === target.id);
-        if (srcIdx === -1 || tgtIdx === -1) return;
+        if (srcIdx === -1 || tgtIdx === -1 || srcIdx === tgtIdx) return;
         const next = [...list];
         const [moved] = next.splice(srcIdx, 1);
         next.splice(tgtIdx, 0, moved);
@@ -748,12 +944,16 @@ export const Sidebar: React.FC = () => {
     }
   };
 
-  const handleDragLeave = () => setDropTarget(null);
+  const handleDragLeave = (e: React.DragEvent) => {
+    const next = e.relatedTarget;
+    if (next instanceof Node && (e.currentTarget as HTMLElement).contains(next)) return;
+    clearDragHighlight();
+  };
 
   const handleDrop = async (e: React.DragEvent, target: { type: 'folder' | 'root'; id?: string }) => {
     e.preventDefault();
     e.stopPropagation();
-    setDropTarget(null);
+    clearDragHighlight();
     const payload = dragging;
     droppedRef.current = payload?.type === 'feed';
     if (!payload) return;
@@ -779,6 +979,9 @@ export const Sidebar: React.FC = () => {
   };
 
   const handleDragEnd = async () => {
+    clearDragHighlight();
+    folderDragRectRef.current = null;
+    lastFeedDragTargetRef.current = null;
     if (droppedRef.current) {
       droppedRef.current = false;
       setDragging(null);
@@ -887,7 +1090,12 @@ export const Sidebar: React.FC = () => {
             />
           )}
           <span className="min-w-0 flex-1 text-left truncate">{feed.title}</span>
-          <CountBadge count={feed.unreadCount ?? 0} active={isSelected} />
+          <UnreadActionBadge
+            count={feed.unreadCount ?? 0}
+            active={isSelected}
+            onMarkAllRead={() => markScopeForBadge({ feedId: feed.id })}
+            onMarkAllUnread={() => markScopeForBadge({ feedId: feed.id }, false)}
+          />
         </button>
       </ContextMenu>
     );
@@ -905,7 +1113,6 @@ export const Sidebar: React.FC = () => {
     const isBatchContext = isMultiSelected && totalSelectedItems > 1;
     const isExpanded = folder.isExpanded ?? true;
     const isSelected = uiState.selectedFolderId === folder.id && !uiState.specialView;
-    const isDropTarget = dropTarget?.type === 'folder' && dropTarget.id === folder.id;
     const indentStyle = depth > 0
       ? { marginLeft: 14, width: 'calc(100% - 14px)' }
       : undefined;
@@ -960,12 +1167,7 @@ export const Sidebar: React.FC = () => {
                 ? 'bg-editorial-accent-soft text-editorial-accent font-medium'
                 : 'text-ink-primary hover:bg-surface-hover',
               isMultiSelected &&
-                'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50',
-              isDropTarget && (dropTarget.position === 'before'
-                ? 'shadow-[inset_0_2px_var(--accent)]'
-                : dropTarget.position === 'after'
-                  ? 'shadow-[inset_0_-2px_var(--accent)]'
-                  : 'ring-2 ring-editorial-accent/60')
+                'ring-1 ring-inset ring-editorial-accent/60 bg-editorial-accent-soft/50'
             )}
           >
             <button
@@ -987,7 +1189,12 @@ export const Sidebar: React.FC = () => {
             >
               <Folder className="w-3.5 h-3.5 flex-shrink-0 opacity-75" />
               <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-              <CountBadge count={folderUnread} active={isSelected} />
+              <UnreadActionBadge
+                count={folderUnread}
+                active={isSelected}
+                onMarkAllRead={() => markScopeForBadge({ folderId: folder.id })}
+                onMarkAllUnread={() => markScopeForBadge({ folderId: folder.id }, false)}
+              />
             </button>
           </div>
         </ContextMenu>
@@ -1076,7 +1283,7 @@ export const Sidebar: React.FC = () => {
       </div>
 
       <div className="w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden editorial-scroll">
-        <div className="w-full space-y-4 p-2">
+        <div className="flex min-h-full w-full flex-col space-y-4 p-2">
           <nav className="space-y-0.5" aria-label="Smart views">
             <button type="button" onClick={() => selectSmartView('all')} className={navItemClass(isAllItemsSelected)}>
               <Rss className="w-4 h-4 flex-shrink-0 opacity-80" />
@@ -1130,22 +1337,6 @@ export const Sidebar: React.FC = () => {
           <div className="border-t border-hairline pt-3 space-y-1">
             {folderTree.map(node => renderFolder(node))}
 
-            {dragging && (
-              <div
-                onDragOver={e => handleDragOver(e, { type: 'root' })}
-                onDragLeave={handleDragLeave}
-                onDrop={e => handleDrop(e, { type: 'root' })}
-                className={cn(
-                  'rounded-lg border border-dashed py-2 px-2.5 text-xs text-ink-muted text-center transition-colors',
-                  dropTarget?.type === 'root'
-                    ? 'border-editorial-accent bg-editorial-accent-soft text-editorial-accent'
-                    : 'border-hairline-strong'
-                )}
-              >
-                {t('sidebar.dropToUncategorized')}
-              </div>
-            )}
-
             {rootFeeds.length > 0 && folders.length > 0 && (
               <div className="px-2.5 pt-2 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                 {t('sidebar.uncategorized')}
@@ -1156,6 +1347,22 @@ export const Sidebar: React.FC = () => {
               {rootFeeds.map(feed => renderFeedItem(feed))}
             </div>
           </div>
+
+          {/* 底部空白投放区：视觉沿用新版样式，判定范围仍占满列表下方剩余空间 */}
+          {dragging && (
+            <div
+              data-root-drop-zone="true"
+              onDragOver={e => handleDragOver(e, { type: 'root' })}
+              onDragLeave={handleDragLeave}
+              onDrop={e => handleDrop(e, { type: 'root' })}
+              className={cn(
+                'mt-1 flex min-h-[48px] flex-1 items-center justify-center rounded-lg border border-dashed px-2.5 py-2 text-xs transition-colors',
+                'border-hairline-strong text-ink-muted'
+              )}
+            >
+              {t('sidebar.dropToUncategorized')}
+            </div>
+          )}
         </div>
       </div>
 

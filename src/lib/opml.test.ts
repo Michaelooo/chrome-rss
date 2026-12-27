@@ -232,6 +232,15 @@ describe('generateOpml 嵌套文件夹', () => {
     expect(parsed.rootFeeds.map(e => e.title)).toEqual(['散装']);
     expect(parsed.rootFolders[0].children[0].feeds[0].title).toBe('深层');
   });
+
+  it('导出时优先使用用户自定义名称', () => {
+    const custom = { ...feed('a', '原始 RSS 标题', 'f1'), customTitle: '我的自定义名称' };
+    const folders = [folder('f1', '番剧')];
+
+    const parsed = parseOpmlWithStructure(generateOpml([custom], folders));
+
+    expect(parsed.rootFolders[0].feeds[0].title).toBe('我的自定义名称');
+  });
 });
 
 it('无名分组上提子文件夹时保留里面的订阅源', () => {

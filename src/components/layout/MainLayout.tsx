@@ -62,6 +62,21 @@ export const MainLayout: React.FC = () => {
     });
   }, [loadFeeds, loadFolders, loadSettings]);
 
+  // 设置页在另一个标签页里修改后，切回阅读器时立即重新读取设置
+  useEffect(() => {
+    const reloadSettings = () => {
+      if (document.visibilityState === 'visible') {
+        void loadSettings();
+      }
+    };
+    window.addEventListener('focus', reloadSettings);
+    document.addEventListener('visibilitychange', reloadSettings);
+    return () => {
+      window.removeEventListener('focus', reloadSettings);
+      document.removeEventListener('visibilitychange', reloadSettings);
+    };
+  }, [loadSettings]);
+
   // Parse #article=<id> and #view=(digest|starred|unread|today) deep-links from Popup
   useEffect(() => {
     const syncHashArticle = () => {

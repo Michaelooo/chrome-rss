@@ -145,7 +145,7 @@ const escapeAttribute = (value: string | undefined): string => {
 };
 
 function formatFeedOutline(feed: Feed, indentLevel: number): string {
-  const text = escapeAttribute(feed.title || feed.url);
+  const text = escapeAttribute(feed.customTitle || feed.title || feed.url);
   const xmlUrl = escapeAttribute(feed.url);
   const htmlUrl = escapeAttribute(feed.link);
   const description = escapeAttribute(feed.description);

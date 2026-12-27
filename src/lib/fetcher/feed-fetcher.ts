@@ -171,6 +171,7 @@ export class FeedFetcher {
       htmlUrl?: string;
       fullContentFetch?: boolean;
       updateInterval?: number;
+      sortOrder?: number;
     }
   ) {
     const [rss, favicon] = await Promise.all([
@@ -184,6 +185,7 @@ export class FeedFetcher {
         favicon,
         customTitle: fallback?.customTitle?.trim() || undefined,
         title: fallback?.customTitle?.trim() || rss.title || fallback?.title || url,
+        sortOrder: fallback?.sortOrder,
         description: rss.description,
         link: rss.link || fallback?.htmlUrl,
         fullContentFetch: fallback?.fullContentFetch ?? false,

@@ -376,22 +376,22 @@ export const PopupApp: React.FC = () => {
   };
 
   const handleOpenInReader = async (article: Article) => {
-    await openReaderPage(`article=${encodeURIComponent(article.id)}`);
     if (!article.isRead) {
       await markArticleAsRead(article.id, true);
       await updateUnreadBadge();
-      await loadData();
+      void loadData();
     }
+    await openReaderPage(`article=${encodeURIComponent(article.id)}`);
   };
 
   const handleOpenExternal = async (article: Article) => {
-    if (article.link) {
-      await chrome.tabs.create({ url: article.link });
-    }
     if (!article.isRead) {
       await markArticleAsRead(article.id, true);
       await updateUnreadBadge();
-      await loadData();
+      void loadData();
+    }
+    if (article.link) {
+      await chrome.tabs.create({ url: article.link });
     }
   };
 
@@ -595,14 +595,6 @@ export const PopupApp: React.FC = () => {
                   >
                     {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
-                  <button
-                    type="button"
-                    aria-label={article.isStarred ? t('popup.unstar') : t('popup.star')}
-                    onClick={() => void handleToggleStar(article)}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-surface-elevated hover:text-amber-500"
-                  >
-                    <Star className={cn('h-3.5 w-3.5', article.isStarred && 'fill-amber-500 text-amber-500')} />
-                  </button>
                   {!article.isRead && (
                     <button
                       type="button"
@@ -613,6 +605,14 @@ export const PopupApp: React.FC = () => {
                       <Check className="h-3.5 w-3.5" />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    aria-label={article.isStarred ? t('popup.unstar') : t('popup.star')}
+                    onClick={() => void handleToggleStar(article)}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-surface-elevated hover:text-amber-500"
+                  >
+                    <Star className={cn('h-3.5 w-3.5', article.isStarred && 'fill-amber-500 text-amber-500')} />
+                  </button>
                   {article.link && (
                     <button
                       type="button"
