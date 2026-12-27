@@ -376,22 +376,22 @@ export const PopupApp: React.FC = () => {
   };
 
   const handleOpenInReader = async (article: Article) => {
-    await openReaderPage(`article=${encodeURIComponent(article.id)}`);
     if (!article.isRead) {
       await markArticleAsRead(article.id, true);
       await updateUnreadBadge();
-      await loadData();
+      void loadData();
     }
+    await openReaderPage(`article=${encodeURIComponent(article.id)}`);
   };
 
   const handleOpenExternal = async (article: Article) => {
-    if (article.link) {
-      await chrome.tabs.create({ url: article.link });
-    }
     if (!article.isRead) {
       await markArticleAsRead(article.id, true);
       await updateUnreadBadge();
-      await loadData();
+      void loadData();
+    }
+    if (article.link) {
+      await chrome.tabs.create({ url: article.link });
     }
   };
 
