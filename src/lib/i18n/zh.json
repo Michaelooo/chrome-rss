@@ -92,6 +92,8 @@
     "addFolder": "新增文件夹",
     "myUnread": "我的未读",
     "myStarred": "我的收藏",
+    "markAllRead": "全部已读",
+    "markAllUnread": "全部未读",
     "uncategorized": "未分类",
     "dropToUncategorized": "拖放至此处移出文件夹",
     "refreshFeed": "立即刷新",

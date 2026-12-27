@@ -92,6 +92,8 @@
     "addFolder": "Add folder",
     "myUnread": "Unread",
     "myStarred": "Starred",
+    "markAllRead": "Mark all read",
+    "markAllUnread": "Mark all unread",
     "uncategorized": "Uncategorized",
     "dropToUncategorized": "Drop here to move out of folder",
     "refreshFeed": "Refresh feed",

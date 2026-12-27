@@ -595,3 +595,22 @@ html[data-theme='dark'] {
   inset: auto 0.5rem 0;
   border-block-end: 2px solid var(--accent);
 }
+
+/* 未读角标的撤回倒计时：外圈 3 秒内逐渐消退 */
+@keyframes sidebar-undo-countdown {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 100;
+  }
+}
+
+.undo-countdown-ring {
+  color: var(--accent);
+  opacity: 0.55;
+}
+
+.undo-countdown-ring circle {
+  animation: sidebar-undo-countdown 3s linear forwards;
+}

@@ -11,6 +11,7 @@ export interface ToastPayload {
   duration?: number;
   action?: {
     label: string;
+    icon?: React.ReactNode;
     onClick: () => void | Promise<void>;
   };
 }
@@ -86,13 +87,15 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             <ToastPrimitive.Action asChild altText={toast.action.label}>
               <button
                 type="button"
+                title={toast.action.label}
+                aria-label={toast.action.label}
                 onClick={() => {
                   void toast.action?.onClick();
                   dismiss(toast.id);
                 }}
                 className="flex-shrink-0 rounded-md bg-editorial-accent-soft px-2.5 py-1 text-xs font-semibold text-editorial-accent transition-colors hover:bg-editorial-accent hover:text-editorial-accent-ink"
               >
-                {toast.action.label}
+                {toast.action.icon ?? toast.action.label}
               </button>
             </ToastPrimitive.Action>
           )}
